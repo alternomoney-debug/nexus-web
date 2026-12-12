@@ -165,6 +165,11 @@
       <span>Name color</span>
       <div class="swatches" id="swatches"></div>
       <input type="color" id="set-color" aria-label="Pick any color">
+      <label class="choice plus-only" id="set-color2-row" hidden>
+        <input type="checkbox" id="set-color2-on"> Fade into a second color
+        <input type="color" id="set-color2" aria-label="Second name color">
+        <span class="plus-tag">Nexus+</span>
+      </label>
     </div>
     <div class="field voice-set" id="voice-set">
       <span>Voice</span>
@@ -231,6 +236,22 @@
       </div>
       <div class="row">
         <button class="btn danger-text" type="button" id="deluser-btn">Delete account</button>
+      </div>
+      <div class="row wrap" id="role-give-row" hidden>
+        <select id="role-pick" aria-label="Role"></select>
+        <button class="btn" type="button" id="role-give">Give role</button>
+        <button class="btn" type="button" id="role-take">Take role</button>
+        <button class="btn" type="button" id="plus-give">Give Nexus+</button>
+        <button class="btn" type="button" id="plus-take">Take Nexus+</button>
+      </div>
+      <div class="roles-admin" id="roles-admin" hidden>
+        <span>Roles</span>
+        <div class="role-list" id="role-list"></div>
+        <div class="row wrap">
+          <input id="role-new-name" placeholder="New role name" maxlength="24">
+          <input type="color" id="role-new-color" value="#9cc4f2" aria-label="Role color">
+          <button class="btn" type="button" id="role-new">Make role</button>
+        </div>
       </div>
       <div class="invites" id="invite-admin" hidden>
         <span>Invite codes</span>
@@ -344,5 +365,6 @@
 <script src="channels.js"></script>
 <script src="admin.js"></script>
 <script src="invites.js"></script>
+<script src="roles.js"></script>
 </body>
 </html>

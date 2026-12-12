@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 
 const SITE = "https://nexus.raddwastaken.art";
 const MAX = 100 * 1024 * 1024; // biggest file allowed
+const PLUS_MAX = 250 * 1024 * 1024; // biggest file for Nexus+
 const BIG = 10 * 1024 * 1024; // over this goes in big/ (deleted after 2 days), the rest in small/ (7 days)
 
 const env = (k: string) => (Deno.env.get(k) ?? "").trim();
@@ -31,9 +32,10 @@ const fail = (error: string, status = 400) => reply({ error }, status);
 const CHANNEL = /^(global|ch-[0-9a-f]{12}|dm:[a-z0-9_.-]+:[a-z0-9_.-]+)$/;
 const PATH = /^(big|small)\/(global|ch-[0-9a-f]{12}|dm~[a-z0-9_.-]+~[a-z0-9_.-]+)\/[0-9a-f-]{36}(\.[a-z0-9]{1,10})?$/;
 // Profile pictures live under avatars/<user id>/ and are kept until replaced.
-const AVATAR = /^avatars\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.(webp|png|jpg)$/;
+const AVATAR = /^avatars\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.(webp|png|jpg|gif)$/;
 const AVATAR_TYPES: Record<string, string> = { "image/webp": "webp", "image/png": "png", "image/jpeg": "jpg" };
 const AVATAR_MAX = 1024 * 1024;
+const GIF_MAX = 3 * 1024 * 1024; // moving profile pictures, Nexus+ only
 
 async function presign(method: string, path: string, seconds: number, query: Record<string, string> = {}, signHeaders: Record<string, string> = {}, datetime?: string) {
   const url = new URL(objectUrl(path));
@@ -118,6 +120,12 @@ async function filesByPath(sb: any, paths: string[]): Promise<{ files: FileRow[]
   };
 }
 
+// Nexus+ (free perks an admin hands out). False until roles.sql has been run.
+async function hasPlus(sb: any, id: string): Promise<boolean> {
+  const { data, error } = await sb.from("profiles").select("plus").eq("id", id).maybeSingle();
+  return !error && !!data?.plus;
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers });
   if (req.method !== "POST") return fail("Use POST.", 405);
@@ -140,11 +148,12 @@ Deno.serve(async (req) => {
       const type = String(body.type || "application/octet-stream").slice(0, 100);
       if (!CHANNEL.test(channel)) return fail("Unknown chat.");
       if (!Number.isInteger(size) || size < 1) return fail("That file is empty.");
-      if (size > MAX) return fail("Files can be up to 100 MB.");
-      const [{ data: ok }, { data: banned }] = await Promise.all([
+      const [{ data: ok }, { data: banned }, plus] = await Promise.all([
         sb.rpc("can_use_channel", { ch: channel }),
         sb.rpc("is_banned"),
+        hasPlus(sb, me.id),
       ]);
+      if (size > (plus ? PLUS_MAX : MAX)) return fail(plus ? "Files can be up to 250 MB." : "Files can be up to 100 MB.");
       if (!ok || banned) return fail("You can't post files in this chat.", 403);
       await ensureCors();
       const ext = (String(body.name ?? "").toLowerCase().match(/\.([a-z0-9]{1,10})$/) ?? [])[0] ?? "";
@@ -197,10 +206,12 @@ Deno.serve(async (req) => {
 
     if (body.action === "avatar-upload") {
       const size = Number(body.size);
-      const ext = AVATAR_TYPES[String(body.type ?? "")];
+      const gif = body.type === "image/gif";
+      const ext = gif ? "gif" : AVATAR_TYPES[String(body.type ?? "")];
       if (!ext) return fail("Profile pictures have to be WebP, PNG or JPEG.");
+      if (gif && !(await hasPlus(sb, me.id))) return fail("Moving profile pictures come with Nexus+.", 403);
       if (!Number.isInteger(size) || size < 1) return fail("That picture is empty.");
-      if (size > AVATAR_MAX) return fail("Profile pictures can be up to 1 MB.");
+      if (size > (gif ? GIF_MAX : AVATAR_MAX)) return fail(gif ? "Moving profile pictures can be up to 3 MB." : "Profile pictures can be up to 1 MB.");
       const { data: banned } = await sb.rpc("is_banned");
       if (banned) return fail("You can't change your profile picture right now.", 403);
       await ensureCors();

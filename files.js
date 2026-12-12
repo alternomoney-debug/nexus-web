@@ -45,7 +45,8 @@ function addFiles(list) {
   if (!isChat(S.view) || blocked(S.me) || F.busy) return;
   for (const file of list) {
     if (!file.size) { toast(`${file.name} is empty.`, true); continue; }
-    if (file.size > FILE_MAX) { toast(`${file.name} is over 100 MB, the most one file can be.`, true); continue; }
+    const most = S.me?.plus ? 250 : 100;
+    if (file.size > most * 1024 * 1024) { toast(`${file.name} is over ${most} MB, the most one file can be.`, true); continue; }
     if (F.pending.length >= 10) { toast("You can send up to 10 files at once.", true); break; }
     const p = { file, progress: null, thumb: null };
     if (fileKind(file.type) === "image") p.thumb = URL.createObjectURL(file);

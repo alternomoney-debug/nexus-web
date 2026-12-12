@@ -425,14 +425,14 @@ function voiceModSelf(before) {
   }
   if (S.me.voice_kick && S.me.voice_kick !== before.voice_kick) {
     leaveVoice();
-    return toast("An admin removed you from voice.", true);
+    return toast("A moderator removed you from voice.", true);
   }
   if (S.me.voice_muted && !before.voice_muted) {
     V.preDeafMuted = true;
     if (!V.muted) { V.muted = true; if (V.mic) for (const t of V.mic.getAudioTracks()) t.enabled = false; retrack(); }
-    toast("An admin muted you in voice.", true);
+    toast("A moderator muted you in voice.", true);
   } else if (!S.me.voice_muted && before.voice_muted) {
-    toast("An admin unmuted you. You can turn your mic back on.");
+    toast("A moderator unmuted you. You can turn your mic back on.");
   }
   renderVoice();
 }
@@ -448,11 +448,11 @@ function toggleMute() {
     V.deaf = false;
     V.muted = !V.mic || !!S.me.voice_muted;
     setMicOn(); applyAllAudio(); retrack(); renderVoice();
-    if (S.me.voice_muted) toast("An admin muted you in voice.", true);
+    if (S.me.voice_muted) toast("A moderator muted you in voice.", true);
     return;
   }
   if (!V.mic) return toast("Your mic is blocked. Allow it for this site, then rejoin.", true);
-  if (V.muted && S.me.voice_muted) return toast("An admin muted you in voice.", true);
+  if (V.muted && S.me.voice_muted) return toast("A moderator muted you in voice.", true);
   V.muted = !V.muted;
   setMicOn();
   retrack();

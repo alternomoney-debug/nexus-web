@@ -51,7 +51,7 @@ function renderChannelList() {
     b.append(el("span", "hash", "#"), el("span", "chan-name", c.name));
     if (unread) b.append(el("span", "badge", unread > 99 ? "99+" : String(unread)));
     b.onclick = () => openView(c.id);
-    if (S.me?.is_admin) {
+    if (can("channels")) {
       const edit = el("span", "chan-edit");
       edit.setAttribute("role", "button");
       edit.title = "Edit #" + c.name;
@@ -62,7 +62,7 @@ function renderChannelList() {
     }
     list.append(b);
   }
-  if (S.me?.is_admin && channelsReady) {
+  if (can("channels") && channelsReady) {
     const add = el("button", "nav-item chan-add");
     add.append(el("span", "hash", "+"), el("span", "chan-name", "Add channel"));
     add.onclick = () => openChannelDialog(null);

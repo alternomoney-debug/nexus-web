@@ -93,7 +93,7 @@ function inviteLine(i) {
 
 async function renderInvites() {
   const box = $("invite-admin");
-  box.hidden = !(S.me?.is_admin && "approved" in S.me);
+  box.hidden = !(S.me && "approved" in S.me && can("invites"));
   $("approve-btn").disabled = box.hidden;
   if (box.hidden) return;
   const { data, error } = await sb.from("invites").select("*").order("created_at", { ascending: false });

@@ -22,8 +22,8 @@ function onProfileChange({ new: row }) {
       renderLock();
       renderMessages();
     }
-    if (!before.banned && S.me.banned) toast("An admin banned you from posting.", true);
-    else if (timedOut(S.me) && before.timeout_until !== S.me.timeout_until) toast("An admin timed you out until " + fmtStamp(S.me.timeout_until) + ".", true);
+    if (!before.banned && S.me.banned) toast("A moderator banned you from posting.", true);
+    else if (timedOut(S.me) && before.timeout_until !== S.me.timeout_until) toast("A moderator timed you out until " + fmtStamp(S.me.timeout_until) + ".", true);
     else if (before.timeout_until && !S.me.timeout_until) toast("Your timeout was ended early.");
     if (typeof voiceModSelf === "function") voiceModSelf(before);
     return;

@@ -48,6 +48,10 @@ const S = {
   typingSentAt: 0,
 };
 
+// What the signed-in person may do: admins can do everything, roles add powers.
+function can(perm) { return !!S.me && (!!S.me.is_admin || !!S.myPerms?.has(perm)); }
+function isStaff() { return !!S.me && (!!S.me.is_admin || !!S.myPerms?.size); }
+
 function chan(key) {
   if (!S.channels.has(key)) S.channels.set(key, { messages: [], complete: false, loaded: false, unread: 0, last: null });
   return S.channels.get(key);
@@ -263,6 +267,7 @@ async function start(uid) {
   await loadDmPreviews();
   if (typeof loadChannels === "function") await loadChannels();
   if (typeof loadModState === "function") await loadModState();
+  if (typeof loadRoles === "function") { await loadRoles(); renderMe(); }
   connectRealtime();
   openView(GLOBAL);
 }
@@ -352,6 +357,7 @@ function connectRealtime() {
     ch.on("postgres_changes", { event: "*", schema: "public", table: "channels" }, (p) => onChannelChange(p))
       .on("postgres_changes", { event: "UPDATE", schema: "public", table: "profiles" }, (p) => onProfileChange(p));
   }
+  if (typeof rolesRealtime === "function") rolesRealtime(ch);
   ch
     .on("presence", { event: "sync" }, () => {
       S.online.clear();
@@ -463,7 +469,7 @@ function renderMe() {
   $("me-name").textContent = S.me.username;
   $("me-name").style.color = S.me.color;
   $("me-status").textContent = S.me.status_text || "Set a status";
-  $("admin-box").hidden = !S.me.is_admin;
+  $("admin-box").hidden = !isStaff();
 }
 
 function renderSidebar() {
@@ -530,6 +536,7 @@ function renderOnline() {
     const t = el("div", "m-text");
     const n = el("div", "m-name", p.username);
     n.style.color = p.color;
+    if (typeof styleName === "function") styleName(n, p.user_id, true);
     t.append(n);
     const s = p.sharing ? "Sharing their screen" : p.voice ? "In voice: " + p.voice : p.status;
     if (s) t.append(el("div", "m-sub", s));
@@ -645,6 +652,7 @@ function messageNode(m, first, mention) {
     const head = el("div", "msg-head");
     const who = el("span", "msg-author", m.author_name);
     who.style.color = colorOf(m.author_id);
+    if (typeof styleName === "function") styleName(who, m.author_id);
     head.append(who, el("span", "msg-time", fmtStamp(m.created_at)));
     n.append(head);
   } else {
@@ -698,7 +706,7 @@ function messageNode(m, first, mention) {
     add("React", (e) => openEmoji(e.currentTarget, m.id, n));
     add("Reply", () => startReply(m));
     if (mine) add("Edit", () => { S.editing = m.id; renderMessages(); });
-    if (mine || S.me.is_admin) add("Delete", () => deleteMessage(m), "del");
+    if (mine || can("messages")) add("Delete", () => deleteMessage(m), "del");
     n.append(tools);
   }
   // On touch screens, tap a message to show its buttons.

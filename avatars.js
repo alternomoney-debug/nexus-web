@@ -351,7 +351,17 @@ function renderAvatarField() {
 }
 
 $("avatar-pick-btn").onclick = () => $("avatar-pick").click();
-$("avatar-pick").onchange = (e) => { const f = e.target.files[0]; e.target.value = ""; startCrop(f); };
+$("avatar-pick").onchange = (e) => {
+  const f = e.target.files[0];
+  e.target.value = "";
+  if (!f) return;
+  // Nexus+ people can use a moving GIF as it is (no cropping, so the movement stays).
+  if (f.type === "image/gif" && S.me?.plus) {
+    if (f.size > 3 * 1024 * 1024) return toast("Moving profile pictures can be up to 3 MB.", true);
+    return uploadAvatar(f).catch((err) => toast(errText(err), true));
+  }
+  startCrop(f);
+};
 $("avatar-remove").onclick = async () => {
   try { await setMyAvatar(""); toast("Profile picture removed."); }
   catch (e) { toast("Couldn't remove it: " + (e?.message || e), true); }
