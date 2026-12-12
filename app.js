@@ -268,6 +268,7 @@ async function start(uid) {
   if (typeof loadChannels === "function") await loadChannels();
   if (typeof loadModState === "function") await loadModState();
   if (typeof loadRoles === "function") { await loadRoles(); renderMe(); }
+  if (typeof loadUnread === "function") await loadUnread();
   connectRealtime();
   openView(GLOBAL);
 }
@@ -466,6 +467,7 @@ function onFriendshipChange({ eventType, new: row, old }) {
 // ------------------------------------------------------------------ sidebar and header
 function renderMe() {
   $("me-avatar").replaceChildren(avatar(S.me.username, S.me.color, "", true, S.me.id).firstChild);
+  $("me-avatar").dataset.uid = S.me.id;
   $("me-name").textContent = S.me.username;
   $("me-name").style.color = S.me.color;
   $("me-status").textContent = S.me.status_text || "Set a status";
@@ -532,6 +534,7 @@ function renderOnline() {
   list.replaceChildren();
   for (const p of people) {
     const row = el("div", "member");
+    row.dataset.uid = p.user_id;
     row.append(avatar(p.username, p.color, "sm", true, p.user_id));
     const t = el("div", "m-text");
     const n = el("div", "m-name", p.username);
@@ -648,9 +651,11 @@ function messageNode(m, first, mention) {
   }
   if (first) {
     const a = avatar(m.author_name, colorOf(m.author_id), "lg", null, m.author_id).firstChild;
+    a.dataset.uid = m.author_id || "";
     n.append(a);
     const head = el("div", "msg-head");
     const who = el("span", "msg-author", m.author_name);
+    who.dataset.uid = m.author_id || "";
     who.style.color = colorOf(m.author_id);
     if (typeof styleName === "function") styleName(who, m.author_id);
     head.append(who, el("span", "msg-time", fmtStamp(m.created_at)));
@@ -711,7 +716,7 @@ function messageNode(m, first, mention) {
   }
   // On touch screens, tap a message to show its buttons.
   n.addEventListener("click", (e) => {
-    if (matchMedia("(pointer: fine)").matches || e.target.closest("a,button,textarea")) return;
+    if (matchMedia("(pointer: fine)").matches || e.target.closest("a,button,textarea,[data-uid]")) return;
     const open = n.classList.contains("tools-open");
     document.querySelectorAll(".msg.tools-open").forEach((x) => x.classList.remove("tools-open"));
     if (!open) n.classList.add("tools-open");
@@ -883,9 +888,12 @@ for (const t of document.querySelectorAll(".tab")) t.onclick = () => { S.friends
 
 function personRow(id, name, sub, online, actions) {
   const row = el("div", "person");
-  row.append(avatar(name, colorOf(id), "lg", online, id));
+  const pic = avatar(name, colorOf(id), "lg", online, id);
+  pic.dataset.uid = id;
+  row.append(pic);
   const t = el("div", "p-text");
   const n = el("div", "p-name", name);
+  n.dataset.uid = id;
   n.style.color = colorOf(id);
   t.append(n);
   if (sub) t.append(el("div", "p-sub", sub));

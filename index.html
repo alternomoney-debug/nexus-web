@@ -95,7 +95,28 @@
       </button>
       <div class="head-title" id="head-title"></div>
       <div class="head-sub" id="head-sub"></div>
+      <div class="head-tools" id="head-tools" hidden>
+        <form class="head-search" id="search-form" role="search">
+          <input id="search-input" type="search" placeholder="Search" aria-label="Search messages" maxlength="100" autocomplete="off">
+        </form>
+        <button class="icon-btn" id="pins-btn" type="button" title="Pinned messages" aria-label="Pinned messages" hidden>
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M15 3l6 6-2.1.7-3.4 3.4.6 4.3-1.6 1.6-3.6-3.6L6 20.3 4.6 19l4.9-4.9L6 10.5l1.6-1.6 4.3.6 3.4-3.4z"/></svg>
+        </button>
+      </div>
     </header>
+    <aside class="side-panel" id="side-panel" hidden>
+      <div class="panel-head">
+        <div class="panel-title" id="panel-title"></div>
+        <select id="search-scope" aria-label="Where to search" hidden>
+          <option value="here">This chat</option>
+          <option value="all">Everywhere</option>
+        </select>
+        <button class="icon-btn" id="panel-close" type="button" title="Close" aria-label="Close">
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z"/></svg>
+        </button>
+      </div>
+      <div class="panel-list" id="panel-list"></div>
+    </aside>
 
     <!-- Chat view -->
     <section class="chat" id="chat-view">
@@ -160,6 +181,10 @@
     </div>
     <label>Status
       <input id="set-status" maxlength="80" placeholder="What are you up to?">
+    </label>
+    <label id="set-bio-row" hidden>About me
+      <textarea id="set-bio" maxlength="190" rows="3" placeholder="A few words people see when they click your name"></textarea>
+      <small class="bio-count" id="set-bio-count"></small>
     </label>
     <div class="field">
       <span>Name color</span>
@@ -347,6 +372,7 @@
 </dialog>
 
 <div class="emoji-pop" id="emoji-pop" hidden></div>
+<div class="pcard" id="pcard" role="dialog" aria-label="Profile" hidden></div>
 <div class="toasts" id="toasts"></div>
 <div id="voice-audio" hidden></div>
 <div class="lightbox" id="lightbox" hidden>
@@ -366,5 +392,6 @@
 <script src="admin.js"></script>
 <script src="invites.js"></script>
 <script src="roles.js"></script>
+<script src="social.js"></script>
 </body>
 </html>
