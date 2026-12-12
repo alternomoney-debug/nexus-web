@@ -102,6 +102,22 @@ async function relayServers() {
   return value;
 }
 
+// Files in messages this person can read. message_files (from files-multi.sql) also looks
+// inside messages with several files; before that SQL is run, only single files are found.
+type FileRow = { path: string; name: string; expires_at: string; gone: boolean; author_id: string | null };
+async function filesByPath(sb: any, paths: string[]): Promise<{ files: FileRow[]; error?: string }> {
+  const { data, error } = await sb.rpc("message_files", { paths });
+  if (!error) return { files: data ?? [] };
+  const { data: rows, error: e2 } = await sb.from("messages").select("author_id, attachment").in("attachment->>path", paths);
+  if (e2) return { files: [], error: e2.message };
+  return {
+    files: (rows ?? []).filter((r: any) => r.attachment?.path).map((r: any) => ({
+      path: r.attachment.path, name: r.attachment.name, expires_at: r.attachment.expires_at,
+      gone: !!r.attachment.gone, author_id: r.author_id,
+    })),
+  };
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers });
   if (req.method !== "POST") return fail("Use POST.", 405);
@@ -142,12 +158,12 @@ Deno.serve(async (req) => {
       const paths: string[] = (Array.isArray(body.paths) ? body.paths : []).filter((p: unknown) => typeof p === "string" && PATH.test(p)).slice(0, 100);
       if (!paths.length) return reply({ urls: {} });
       // Only files in messages this person can read, and not expired.
-      const { data, error } = await sb.from("messages").select("attachment").in("attachment->>path", paths);
-      if (error) return fail(error.message, 500);
+      const found = await filesByPath(sb, paths);
+      if (found.error) return fail(found.error, 500);
       const urls: Record<string, string> = {};
       const now = Date.now();
-      for (const { attachment: a } of data ?? []) {
-        if (!a?.path || a.gone || Date.parse(a.expires_at) < now) continue;
+      for (const a of found.files) {
+        if (!a.path || a.gone || Date.parse(a.expires_at) < now) continue;
         const name = String(a.name || "file").replace(/["\\\r\n]/g, "_");
         urls[a.path] = await presign("GET", a.path, 3600, {
           "response-content-disposition": `${body.download ? "attachment" : "inline"}; filename="${name}"`,
@@ -159,7 +175,9 @@ Deno.serve(async (req) => {
     if (body.action === "delete") {
       const path = String(body.path ?? "");
       if (!PATH.test(path)) return fail("Unknown file.");
-      const { data: msg } = await sb.from("messages").select("author_id").eq("attachment->>path", path).maybeSingle();
+      const found = await filesByPath(sb, [path]);
+      if (found.error) return fail(found.error, 500);
+      const msg = found.files.find((f) => f.path === path);
       if (!msg) return fail("Unknown file.", 404);
       if (msg.author_id !== me.id) {
         const { data: admin } = await sb.rpc("is_admin");

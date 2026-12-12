@@ -487,7 +487,7 @@ function renderSidebar() {
     b.append(avatar(d.name, colorOf(d.id), "sm", !!on, d.id));
     const t = el("div", "dm-text");
     t.append(el("span", "dm-name", d.name));
-    const sub = on?.status || (d.c.last ? (d.c.last.author_id === S.me.id ? "You: " : "") + (d.c.last.content || (d.c.last.attachment ? "Sent a file" : "")) : "");
+    const sub = on?.status || (d.c.last ? (d.c.last.author_id === S.me.id ? "You: " : "") + (d.c.last.content || (typeof filesLabel === "function" ? filesLabel(d.c.last) : "")) : "");
     if (sub) t.append(el("span", "dm-sub", sub));
     b.append(t);
     if (d.c.unread) { const bd = el("span", "badge", d.c.unread > 99 ? "99+" : String(d.c.unread)); b.append(bd); }
@@ -659,14 +659,14 @@ function messageNode(m, first, mention) {
     n.append(box);
     setTimeout(() => { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); });
   } else {
-    if (m.content || m.edited || !m.attachment) {
+    if (m.content || m.edited || !msgHasFiles(m)) {
       const body = el("div", "msg-body");
       body.innerHTML = richText(m.content);
       if (m.edited) body.append(el("span", "edited", "(edited)"));
       n.append(body);
     }
   }
-  if (m.attachment && typeof attachmentNode === "function") n.append(attachmentNode(m));
+  if (msgHasFiles(m)) n.append(filesNode(m));
 
   const reacts = S.reactions.get(m.id) || [];
   if (reacts.length) {
@@ -792,10 +792,12 @@ function clearReply() {
 }
 $("replying-cancel").onclick = clearReply;
 
+const msgHasFiles = (m) => typeof hasFiles === "function" && hasFiles(m);
+
 async function saveEdit(m, text) {
   const content = text.trim();
   S.editing = null;
-  if (!content && !m.attachment) return deleteMessage(m);
+  if (!content && !msgHasFiles(m)) return deleteMessage(m);
   if (content === m.content) { renderMessages(); return; }
   const { data, error } = await sb.from("messages").update({ content }).eq("id", m.id).select().single();
   if (error) toast("Couldn't edit: " + errText(error), true);
@@ -806,7 +808,7 @@ async function saveEdit(m, text) {
 
 async function deleteMessage(m) {
   if (!confirm("Delete this message?")) return;
-  if (m.attachment && typeof deleteAttachment === "function") await deleteAttachment(m);
+  if (msgHasFiles(m)) await deleteAttachment(m);
   const { error } = await sb.from("messages").delete().eq("id", m.id);
   if (error) return toast("Couldn't delete: " + errText(error), true);
   onMessageChange({ eventType: "DELETE", old: { id: m.id } });

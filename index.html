@@ -259,7 +259,12 @@
 <div class="emoji-pop" id="emoji-pop" hidden></div>
 <div class="toasts" id="toasts"></div>
 <div id="voice-audio" hidden></div>
-<div class="lightbox" id="lightbox" hidden><img id="lightbox-img" alt=""></div>
+<div class="lightbox" id="lightbox" hidden>
+  <img id="lightbox-img" alt="">
+  <button class="lb-nav lb-prev" id="lb-prev" type="button" aria-label="Previous picture" hidden><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M15.4 6 9.4 12l6 6-1.4 1.4L6.6 12 14 4.6z"/></svg></button>
+  <button class="lb-nav lb-next" id="lb-next" type="button" aria-label="Next picture" hidden><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M8.6 18l6-6-6-6L10 4.6l7.4 7.4-7.4 7.4z"/></svg></button>
+  <span class="lb-count" id="lb-count" hidden></span>
+</div>
 
 <script src="vendor/supabase.js"></script>
 <script src="config.js"></script>
