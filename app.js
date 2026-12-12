@@ -148,6 +148,7 @@ function showAuth() {
   setRegistering(false);
   $("auth-submit").disabled = false;
   if ($("auth-discord")) $("auth-discord").disabled = false;
+  if (typeof hideInvite === "function") hideInvite();
   $("auth-user").focus();
 }
 function setRegistering(on) {
@@ -157,6 +158,7 @@ function setRegistering(on) {
   $("auth-switch-text").textContent = on ? "Have an account?" : "New here?";
   $("auth-switch").textContent = on ? "Sign in" : "Make an account";
   $("auth-pass").autocomplete = on ? "new-password" : "current-password";
+  if ($("auth-invite-row")) $("auth-invite-row").hidden = !on;
   $("auth-error").textContent = "";
 }
 $("auth-switch").onclick = () => setRegistering(!registering);
@@ -193,6 +195,7 @@ $("auth-form").onsubmit = async (ev) => {
     if (registering) {
       const { data: taken } = await sb.from("profiles").select("id").eq("username_key", name.toLowerCase()).maybeSingle();
       if (taken) throw new Error("That username is taken.");
+      if (typeof keepInvite === "function") keepInvite($("auth-invite").value);
       const { data, error } = await sb.auth.signUp({ email: loginEmail(name), password: pass, options: { data: { username: name } } });
       if (error) throw error;
       if (!data.session) {
@@ -250,6 +253,8 @@ async function start(uid) {
       : "Signed in, but no profile exists for this account.";
     return;
   }
+  // New accounts wait at the invite screen until a code lets them in.
+  if (profile.approved === false && typeof needInvite === "function") return needInvite(profile);
   S.me = profile;
   $("auth").hidden = true;
   $("app").hidden = false;

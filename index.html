@@ -26,6 +26,9 @@
       <label>Password
         <input id="auth-pass" name="password" type="password" autocomplete="current-password" required minlength="6">
       </label>
+      <label id="auth-invite-row" hidden>Invite code
+        <input id="auth-invite" name="invite" autocomplete="off" maxlength="12" spellcheck="false" autocapitalize="characters" placeholder="From whoever invited you">
+      </label>
       <p class="auth-error" id="auth-error" role="alert"></p>
       <button class="btn primary wide" id="auth-submit" type="submit">Sign in</button>
     </form>
@@ -35,6 +38,14 @@
       Sign in with Discord
     </button>
     <p class="auth-switch"><span id="auth-switch-text">New here?</span> <button class="link" id="auth-switch" type="button">Make an account</button></p>
+    <form id="invite-form" hidden>
+      <label>Invite code
+        <input id="invite-code" autocomplete="off" maxlength="12" spellcheck="false" autocapitalize="characters" required>
+      </label>
+      <p class="auth-error" id="invite-error" role="alert"></p>
+      <button class="btn primary wide" id="invite-submit" type="submit">Join</button>
+      <p class="auth-switch">Wrong account? <button class="link" id="invite-signout" type="button">Sign out</button></p>
+    </form>
   </div>
 </section>
 
@@ -204,6 +215,7 @@
         <button class="btn" type="button" id="kick-btn">Kick from voice</button>
         <button class="btn" type="button" id="vmute-btn">Mute in voice</button>
         <button class="btn" type="button" id="vunmute-btn">Unmute</button>
+        <button class="btn" type="button" id="approve-btn" title="Lets someone in who signed up without an invite code">Let in</button>
       </div>
       <div class="row">
         <select id="timeout-len" aria-label="Timeout length">
@@ -219,6 +231,24 @@
       </div>
       <div class="row">
         <button class="btn danger-text" type="button" id="deluser-btn">Delete account</button>
+      </div>
+      <div class="invites" id="invite-admin" hidden>
+        <span>Invite codes</span>
+        <div class="row wrap">
+          <select id="inv-uses" aria-label="How many people can use it">
+            <option value="1">1 person</option>
+            <option value="5" selected>5 people</option>
+            <option value="25">25 people</option>
+            <option value="">Anyone with it</option>
+          </select>
+          <select id="inv-time" aria-label="How long it works">
+            <option value="86400">for 1 day</option>
+            <option value="604800" selected>for 7 days</option>
+            <option value="0">forever</option>
+          </select>
+          <button class="btn" type="button" id="inv-make">Make invite</button>
+        </div>
+        <div class="inv-list" id="inv-list"></div>
       </div>
     </div>
     <div class="modal-foot">
@@ -313,5 +343,6 @@
 <script src="avatars.js"></script>
 <script src="channels.js"></script>
 <script src="admin.js"></script>
+<script src="invites.js"></script>
 </body>
 </html>

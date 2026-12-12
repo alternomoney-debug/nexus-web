@@ -20,7 +20,8 @@ async function loadIce(force = false) {
   if (!force && ICE && Date.now() < iceUntil) return true;
   try {
     const call = sb.functions.invoke("files", { body: { action: "ice" } });
-    const { data } = await Promise.race([call, new Promise((r) => setTimeout(() => r({}), 8000))]);
+    const { data, error } = await Promise.race([call, new Promise((r) => setTimeout(() => r({}), 8000))]);
+    iceDenied = error?.context?.status === 403;
     const relays = Array.isArray(data?.iceServers) ? data.iceServers.filter(isTurn) : [];
     if (relays.length) {
       const ttl = Math.max(120, Math.min(Number(data.ttl) || 3600, 86400));
@@ -31,6 +32,7 @@ async function loadIce(force = false) {
   } catch {}
   return !!ICE && Date.now() < iceExpires;
 }
+let iceDenied = false;
 const RELAY_DOWN = "Voice couldn't reach its relay server, so it stayed off to keep IP addresses private. Try again in a minute.";
 // Long calls get a fresh relay login before the old one runs out.
 setInterval(() => { if (V.room && Date.now() > iceUntil) loadIce(); }, 30000);
@@ -140,7 +142,7 @@ async function joinVoice(room) {
   if (S.me.voice_muted) V.muted = true;
   V.joining = true;
   try {
-    if (!(await loadIce())) return toast(RELAY_DOWN, true);
+    if (!(await loadIce())) return toast(iceDenied ? "You can't join voice right now." : RELAY_DOWN, true);
     if (V.room) await leaveVoice();
     try {
       V.ctx = V.ctx || new (window.AudioContext || window.webkitAudioContext)();

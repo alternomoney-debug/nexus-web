@@ -189,6 +189,9 @@ Deno.serve(async (req) => {
     }
 
     if (body.action === "ice") {
+      // Banned, timed out, or not let in with an invite yet: no relay login, so no voice.
+      const { data: banned } = await sb.rpc("is_banned");
+      if (banned) return fail("You can't join voice right now.", 403);
       return reply(await relayServers());
     }
 

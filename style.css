@@ -595,3 +595,13 @@ img.att-media { cursor: zoom-in; }
 }
 .tile-vol { width: 110px; accent-color: var(--accent); padding: 0; }
 @media (hover: none) { .tile-bar { opacity: 1; } }
+
+/* invite codes */
+.invites { display: grid; gap: 8px; margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--line); }
+.inv-list { display: grid; gap: 6px; }
+.inv-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 6px 6px 6px 12px; }
+.inv-row.done { opacity: .55; }
+.inv-code { font: 600 14px/1 ui-monospace, "SF Mono", Menlo, monospace; color: var(--ink); letter-spacing: .08em; }
+.inv-info { flex: 1; min-width: 120px; }
+#auth-invite, #invite-code { text-transform: uppercase; letter-spacing: .08em; }
+#invite-form { display: grid; gap: 14px; }
