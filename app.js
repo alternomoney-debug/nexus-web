@@ -128,6 +128,8 @@ function showAuth() {
   $("app").hidden = true;
   $("auth").hidden = false;
   setRegistering(false);
+  $("auth-submit").disabled = false;
+  if ($("auth-discord")) $("auth-discord").disabled = false;
   $("auth-user").focus();
 }
 function setRegistering(on) {
@@ -175,17 +177,22 @@ $("auth-form").onsubmit = async (ev) => {
       if (taken) throw new Error("That username is taken.");
       const { data, error } = await sb.auth.signUp({ email: loginEmail(name), password: pass, options: { data: { username: name } } });
       if (error) throw error;
-      if (!data.session) throw new Error("The account was made, but the server wants an email confirmation. Turn off Confirm email in Supabase.");
+      if (!data.session) {
+        // No session back from sign-up: try signing straight in before giving up.
+        const { error: e2 } = await sb.auth.signInWithPassword({ email: loginEmail(name), password: pass });
+        if (e2) throw new Error("Your account was made, but signing in failed: " + errText(e2));
+      }
     } else {
       const { error } = await sb.auth.signInWithPassword({ email: loginEmail(name), password: pass });
       if (error) throw error;
     }
     $("auth-pass").value = "";
+    btn.textContent = "Signing in";
+    return; // start() takes it from here and resets the button if anything fails
   } catch (e) {
     $("auth-error").textContent = errText(e);
-  } finally {
-    btn.disabled = false;
   }
+  btn.disabled = false;
 };
 
 // ------------------------------------------------------------------ start up
@@ -209,15 +216,20 @@ sb.auth.onAuthStateChange((event, session) => {
 })();
 
 async function start(uid) {
-  let profile = null;
+  let profile = null, lastError = null;
   for (let i = 0; i < 4 && !profile; i++) {
-    const { data } = await sb.from("profiles").select("*").eq("id", uid).maybeSingle();
+    const { data, error } = await sb.from("profiles").select("*").eq("id", uid).maybeSingle();
     profile = data;
+    lastError = error;
+    if (error && error.code === "42501") break; // no table access; waiting won't help
     if (!profile) await new Promise((r) => setTimeout(r, 500));
   }
   if (!profile) {
-    $("auth-error").textContent = "Signed in, but no profile exists for this account.";
     await sb.auth.signOut();
+    showAuth();
+    $("auth-error").textContent = lastError
+      ? "Signed in, but your profile couldn't be loaded: " + errText(lastError)
+      : "Signed in, but no profile exists for this account.";
     return;
   }
   S.me = profile;
