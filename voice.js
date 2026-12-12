@@ -49,7 +49,34 @@ const V = {
   spoke: new Map(),    // user id -> last time they made sound
   joining: false,
   tries: new Map(),    // user id -> when we first tried to connect (cleared once connected)
+  deaf: false,         // hearing nobody (and muted)
+  preDeafMuted: false, // whether I was muted before deafening
+  gains: new Map(),    // user id -> { src, gain, stream } when their volume goes past 100%
 };
+
+// ------------------------------------------------------------------ voice settings
+// Kept on this device only: which mic and speaker, the two filters, and how loud each person is.
+const VP_KEY = "nexus-voice-prefs";
+const VP = (() => {
+  const d = { input: "", output: "", noise: true, echo: true, vol: {} };
+  try {
+    const v = JSON.parse(localStorage.getItem(VP_KEY) || "{}");
+    return { ...d, ...v, vol: (v && typeof v.vol === "object" && v.vol) || {} };
+  } catch { return d; }
+})();
+function savePrefs() { try { localStorage.setItem(VP_KEY, JSON.stringify(VP)); } catch {} }
+const CAN_PICK_OUTPUT = typeof HTMLMediaElement !== "undefined" && "setSinkId" in HTMLMediaElement.prototype;
+// iPhones and iPads ignore an audio element's volume, so volume there goes through Web Audio.
+const NO_EL_VOLUME = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+const volOf = (id) => {
+  const v = Number(VP.vol[id]);
+  return Number.isFinite(v) ? Math.max(0, Math.min(2, v)) : 1;
+};
+function micConstraints() {
+  const a = { echoCancellation: !!VP.echo, noiseSuppression: !!VP.noise, autoGainControl: true };
+  if (VP.input) a.deviceId = { ideal: VP.input };
+  return a;
+}
 
 const rid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2));
 const roomKey = (r) => r.toLowerCase().replace(/[^a-z0-9]+/g, "-");
@@ -60,6 +87,8 @@ const ICONS = {
   micOff: '<path fill="currentColor" d="M19 11h-2a5 5 0 0 1-.7 2.5l1.5 1.5A7 7 0 0 0 19 11zm-4 .2V5a3 3 0 0 0-5.9-.8zM4.3 3 3 4.3l6 6V11a3 3 0 0 0 4.4 2.7l1.6 1.6A5 5 0 0 1 7 11H5a7 7 0 0 0 6 6.9V21h2v-3.1a7 7 0 0 0 3.4-1.4l3.3 3.3 1.3-1.3z"/>',
   screen: '<path fill="currentColor" d="M3 4h18a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1h-7v2h3v2H7v-2h3v-2H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zm1 2v9h16V6zm8 1.5 3.5 3.5H13v3h-2v-3H8.5z"/>',
   leave: '<path fill="currentColor" d="M12 9c-1.6 0-3.1.3-4.6.8v3.1a1 1 0 0 1-.6.9 11.5 11.5 0 0 0-2.7 1.9 1 1 0 0 1-1.4 0L.3 13.3a1 1 0 0 1 0-1.4A16.9 16.9 0 0 1 12 7a16.9 16.9 0 0 1 11.7 4.9 1 1 0 0 1 0 1.4l-2.4 2.4a1 1 0 0 1-1.4 0 11.5 11.5 0 0 0-2.7-1.9 1 1 0 0 1-.6-.9V9.8A15 15 0 0 0 12 9z"/>',
+  headset: '<path fill="currentColor" d="M12 3a9 9 0 0 0-9 9v6a3 3 0 0 0 3 3h2v-8H5v-1a7 7 0 0 1 14 0v1h-3v8h2a3 3 0 0 0 3-3v-6a9 9 0 0 0-9-9z"/>',
+  headsetOff: '<path fill="currentColor" d="M4.3 3 3 4.3l2.4 2.4A8.9 8.9 0 0 0 3 12v6a3 3 0 0 0 3 3h2v-8H5v-1a7 7 0 0 1 1.8-4.6L16 16.6V21h2c.3 0 .6 0 .9-.1l.8.8 1.3-1.3zM12 5a7 7 0 0 1 7 7v1h-2.2l4 4 .2-1v-4a9 9 0 0 0-14-7.5l1.5 1.4A7 7 0 0 1 12 5z"/>',
   full: '<path fill="currentColor" d="M4 4h6v2H6v4H4zm10 0h6v6h-2V6h-4zM4 14h2v4h4v2H4zm14 0h2v6h-6v-2h4z"/>',
 };
 function icon(name, size = 18) {
@@ -72,10 +101,10 @@ function icon(name, size = 18) {
 
 // What the main "nexus" presence carries, so people outside the room see who's in it.
 function voiceMeta() {
-  return { voice: V.room || "", muted: V.muted, live: !!V.screen };
+  return { voice: V.room || "", muted: V.muted, deaf: V.deaf, live: !!V.screen };
 }
 function roomPayload() {
-  return { user_id: S.me.id, username: S.me.username, color: S.me.color, sid: V.sid, muted: V.muted, live: !!V.screen };
+  return { user_id: S.me.id, username: S.me.username, color: S.me.color, sid: V.sid, muted: V.muted, deaf: V.deaf, live: !!V.screen };
 }
 function retrack() {
   if (V.ch && V.subscribed) V.ch.track(roomPayload()).catch?.(() => {});
@@ -95,9 +124,10 @@ async function joinVoice(room) {
     try {
       V.ctx = V.ctx || new (window.AudioContext || window.webkitAudioContext)();
       V.ctx.resume?.();
+      applyOutputToCtx();
     } catch { V.ctx = null; }
     try {
-      V.mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      V.mic = await navigator.mediaDevices.getUserMedia({ audio: micConstraints() });
       for (const t of V.mic.getAudioTracks()) t.enabled = !V.muted;
       meter("me", V.mic);
     } catch {
@@ -136,6 +166,7 @@ async function leaveVoice() {
   V.members = new Map(); V.peerSid = new Map(); V.early.clear(); V.spoke.clear(); V.tries.clear();
   if (V.mic) { for (const t of V.mic.getTracks()) t.stop(); V.mic = null; }
   unmeter("me");
+  closeVolume();
   retrack();
   renderVoice();
   if (ch) { try { await ch.untrack(); } catch {} sb.removeChannel(ch); }
@@ -227,6 +258,7 @@ function closePc(key) {
   if (c.kind === "audio") {
     const a = V.audioEls.get(c.peer);
     if (a) { a.srcObject = null; a.remove(); V.audioEls.delete(c.peer); }
+    dropGain(c.peer);
     unmeter(c.peer);
   } else if (c.kind === "screen-in") {
     V.inbound.delete(c.peer);
@@ -340,7 +372,7 @@ function onTrack(c, e) {
       V.audioEls.set(c.peer, a);
     }
     a.srcObject = s;
-    a.muted = !!modOf(c.peer)?.voice_muted;
+    applyPeerAudio(c.peer);
     a.play?.()?.catch?.(() => {});
     meter(c.peer, s);
   } else if (c.kind === "screen-in") {
@@ -356,8 +388,7 @@ function onTrack(c, e) {
 function voiceModChanged(id) {
   const p = modOf(id);
   if (blocked(p)) for (const [k, c] of [...V.pcs]) if (c.peer === id) closePc(k);
-  const a = V.audioEls.get(id);
-  if (a) a.muted = !!p?.voice_muted;
+  applyPeerAudio(id);
   if (V.room && !blocked(p) && V.members.has(id)) syncRoom();
   else renderVoice();
 }
@@ -373,6 +404,7 @@ function voiceModSelf(before) {
     return toast("An admin removed you from voice.", true);
   }
   if (S.me.voice_muted && !before.voice_muted) {
+    V.preDeafMuted = true;
     if (!V.muted) { V.muted = true; if (V.mic) for (const t of V.mic.getAudioTracks()) t.enabled = false; retrack(); }
     toast("An admin muted you in voice.", true);
   } else if (!S.me.voice_muted && before.voice_muted) {
@@ -382,12 +414,39 @@ function voiceModSelf(before) {
 }
 
 // ------------------------------------------------------------------ actions
+function setMicOn() {
+  if (V.mic) for (const t of V.mic.getAudioTracks()) t.enabled = !V.muted;
+}
 function toggleMute() {
   if (!V.room) return;
+  // Unmuting while deafened turns both off, like most voice apps.
+  if (V.deaf) {
+    V.deaf = false;
+    V.muted = !V.mic || !!S.me.voice_muted;
+    setMicOn(); applyAllAudio(); retrack(); renderVoice();
+    if (S.me.voice_muted) toast("An admin muted you in voice.", true);
+    return;
+  }
   if (!V.mic) return toast("Your mic is blocked. Allow it for this site, then rejoin.", true);
   if (V.muted && S.me.voice_muted) return toast("An admin muted you in voice.", true);
   V.muted = !V.muted;
-  for (const t of V.mic.getAudioTracks()) t.enabled = !V.muted;
+  setMicOn();
+  retrack();
+  renderVoice();
+}
+
+function toggleDeaf() {
+  if (!V.room) return;
+  if (!V.deaf) {
+    V.preDeafMuted = V.muted;
+    V.deaf = true;
+    V.muted = true;
+  } else {
+    V.deaf = false;
+    V.muted = V.preDeafMuted || !!S.me.voice_muted;
+  }
+  setMicOn();
+  applyAllAudio();
   retrack();
   renderVoice();
 }
@@ -512,7 +571,8 @@ function renderVoice() {
 function tags(p) {
   const f = document.createDocumentFragment();
   const byAdmin = !!modOf(p.user_id)?.voice_muted;
-  if (p.muted || byAdmin) { const m = el("span", "v-muted"); m.title = byAdmin ? "Muted by an admin" : "Muted"; m.append(icon("micOff", 14)); f.append(m); }
+  if (p.deaf) { const d = el("span", "v-muted"); d.title = "Deafened"; d.append(icon("headsetOff", 14)); f.append(d); }
+  else if (p.muted || byAdmin) { const m = el("span", "v-muted"); m.title = byAdmin ? "Muted by an admin" : "Muted"; m.append(icon("micOff", 14)); f.append(m); }
   if (p.live) f.append(el("span", "live-tag", "LIVE"));
   return f;
 }
@@ -560,6 +620,11 @@ function renderVoiceBar() {
   mute.classList.toggle("on", V.muted || !V.mic);
   mute.title = V.muted ? "Unmute" : "Mute";
   mute.setAttribute("aria-label", mute.title);
+  const deaf = $("vb-deaf");
+  deaf.replaceChildren(icon(V.deaf ? "headsetOff" : "headset"));
+  deaf.classList.toggle("on", V.deaf);
+  deaf.title = V.deaf ? "Undeafen" : "Deafen";
+  deaf.setAttribute("aria-label", deaf.title);
   const live = $("vb-live");
   live.hidden = !CAN_SHARE;
   live.replaceChildren(icon("screen"));
@@ -581,8 +646,12 @@ function renderVoiceView() {
     const mute = el("button", "btn" + (V.muted ? " active" : ""), V.muted ? "Unmute" : "Mute");
     mute.prepend(icon(V.muted ? "micOff" : "mic", 16));
     mute.onclick = toggleMute;
-    mute.disabled = !V.mic;
+    mute.disabled = !V.mic && !V.deaf;
     ctl.append(mute);
+    const deaf = el("button", "btn" + (V.deaf ? " active" : ""), V.deaf ? "Undeafen" : "Deafen");
+    deaf.prepend(icon(V.deaf ? "headsetOff" : "headset", 16));
+    deaf.onclick = toggleDeaf;
+    ctl.append(deaf);
     if (CAN_SHARE) {
       const live = el("button", "btn" + (V.screen ? " live" : ""), V.screen ? "Stop sharing" : "Go Live");
       live.prepend(icon("screen", 16));
@@ -611,6 +680,15 @@ function renderVoiceView() {
     const me = p.user_id === S.me.id;
     const card = el("div", "voice-card");
     card.dataset.vu = p.user_id;
+    if (here && !me) {
+      card.classList.add("adjustable");
+      card.tabIndex = 0;
+      card.title = "Volume for " + p.username;
+      card.onclick = (e) => { if (!e.target.closest("button")) openVolume(p.user_id, p.username, card); };
+      card.onkeydown = (e) => {
+        if (e.target === card && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openVolume(p.user_id, p.username, card); }
+      };
+    }
     const av = avatar(p.username, p.color, "xl", null, p.user_id).firstChild;
     card.append(av);
     const name = el("div", "vc-name");
@@ -623,6 +701,8 @@ function renderVoiceView() {
       if (peerState !== "connected" && (peerState || since)) {
         card.append(el("div", "vc-sub" + (stuck ? " bad" : ""), stuck ? "Couldn't connect, still trying" : "Connecting"));
       }
+      const vol = Math.round(volOf(p.user_id) * 100);
+      if (vol !== 100) card.append(el("div", "vc-sub vc-vol", "Volume " + vol + "%"));
     }
     if (here && !me && p.live) {
       const w = V.watching.has(p.user_id);
@@ -691,6 +771,7 @@ function fullscreen(t) {
 
 // ------------------------------------------------------------------ wiring
 $("vb-mute").onclick = toggleMute;
+$("vb-deaf").onclick = toggleDeaf;
 $("vb-live").onclick = () => (V.screen ? stopLive() : goLive());
 $("vb-leave").onclick = leaveVoice;
 $("vb-room").onclick = () => V.room && openView(voiceView(V.room));
@@ -698,3 +779,254 @@ window.addEventListener("pagehide", () => {
   if (V.screen) for (const t of V.screen.getTracks()) t.stop();
   for (const c of V.pcs.values()) { try { c.pc.close(); } catch {} }
 });
+
+// ------------------------------------------------------------------ how loud each person is
+// Up to 100% the audio element handles it. Past 100% (or on iPhone, which ignores
+// the element's volume) the sound goes through Web Audio with a gain, and the
+// element stays muted but attached, which browsers need for the sound to flow.
+function applyPeerAudio(id) {
+  const a = V.audioEls.get(id);
+  if (!a) return;
+  const vol = V.deaf || modOf(id)?.voice_muted ? 0 : volOf(id);
+  const ctxSink = !VP.output || !!(V.ctx && V.ctx.setSinkId);
+  const boost = !!V.ctx && ctxSink && vol > 0 && (vol > 1 || (NO_EL_VOLUME && vol !== 1));
+  if (boost && a.srcObject) {
+    let g = V.gains.get(id);
+    if (!g || g.stream !== a.srcObject) {
+      dropGain(id);
+      try {
+        const src = V.ctx.createMediaStreamSource(a.srcObject);
+        const gain = V.ctx.createGain();
+        src.connect(gain);
+        gain.connect(V.ctx.destination);
+        g = { src, gain, stream: a.srcObject };
+        V.gains.set(id, g);
+      } catch { g = null; }
+    }
+    if (g) {
+      g.gain.gain.value = vol;
+      a.muted = true;
+      a.volume = 1;
+      setSink(a);
+      return;
+    }
+  }
+  dropGain(id);
+  a.muted = vol === 0;
+  a.volume = Math.min(1, vol);
+  setSink(a);
+}
+function dropGain(id) {
+  const g = V.gains.get(id);
+  if (!g) return;
+  try { g.src.disconnect(); } catch {}
+  try { g.gain.disconnect(); } catch {}
+  V.gains.delete(id);
+}
+function applyAllAudio() {
+  for (const id of V.audioEls.keys()) applyPeerAudio(id);
+}
+function setSink(a) {
+  if (!CAN_PICK_OUTPUT || !a.setSinkId) return;
+  const want = VP.output || "";
+  if ((a.sinkId || "") !== want) a.setSinkId(want).catch?.(() => {});
+}
+function applyOutputToCtx() {
+  if (!V.ctx || !V.ctx.setSinkId) return;
+  const want = VP.output || "";
+  if ((V.ctx.sinkId || "") !== want) V.ctx.setSinkId(want).catch?.(() => {});
+}
+
+let volPop = null;
+function openVolume(id, name, card) {
+  closeVolume();
+  const pop = el("div", "vol-pop");
+  pop.id = "vol-pop";
+  pop.setAttribute("role", "dialog");
+  pop.setAttribute("aria-label", "Volume for " + name);
+  const head = el("div", "vol-head");
+  head.append(el("span", "vol-name", name));
+  const pct = el("span", "vol-pct");
+  head.append(pct);
+  const range = document.createElement("input");
+  range.type = "range"; range.min = "0"; range.max = "200"; range.step = "5";
+  range.className = "vol-range";
+  range.setAttribute("aria-label", "Volume for " + name);
+  const reset = el("button", "btn small", "Reset");
+  reset.type = "button";
+  const show = () => {
+    const v = Math.round(volOf(id) * 100);
+    range.value = String(v);
+    pct.textContent = v + "%";
+    reset.disabled = v === 100;
+  };
+  const set = (v) => {
+    if (v === 100) delete VP.vol[id]; else VP.vol[id] = v / 100;
+    savePrefs();
+    applyPeerAudio(id);
+    show();
+  };
+  range.oninput = () => set(Number(range.value));
+  range.onchange = () => renderVoice();
+  reset.onclick = () => { set(100); renderVoice(); };
+  pop.append(head, range, reset);
+  document.body.append(pop);
+  show();
+  // Sits under the card, kept on screen.
+  const r = card.getBoundingClientRect();
+  const w = pop.offsetWidth || 240, h = pop.offsetHeight || 110;
+  let left = r.left + r.width / 2 - w / 2;
+  left = Math.max(8, Math.min(left, window.innerWidth - w - 8));
+  let top = r.bottom + 8;
+  if (top + h > window.innerHeight - 8) top = Math.max(8, r.top - h - 8);
+  pop.style.left = left + "px";
+  pop.style.top = top + "px";
+  volPop = { pop, id };
+  range.focus();
+}
+function closeVolume() {
+  if (!volPop) return;
+  volPop.pop.remove();
+  volPop = null;
+  renderVoice();
+}
+document.addEventListener("pointerdown", (e) => {
+  if (volPop && !e.target.closest("#vol-pop") && !e.target.closest(".voice-card.adjustable")) closeVolume();
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && volPop) closeVolume(); });
+
+// ------------------------------------------------------------------ settings: mic, speaker, test
+async function fillDevices() {
+  const inSel = $("vs-input"), outSel = $("vs-output");
+  if (!inSel) return;
+  let list = [];
+  try { list = await navigator.mediaDevices.enumerateDevices(); } catch {}
+  const fill = (sel, kind, word, chosen) => {
+    const devs = list.filter((d) => d.kind === kind && d.deviceId && d.deviceId !== "default" && d.deviceId !== "communications");
+    sel.replaceChildren();
+    const def = document.createElement("option");
+    def.value = ""; def.textContent = "Default";
+    sel.append(def);
+    devs.forEach((d, i) => {
+      const o = document.createElement("option");
+      o.value = d.deviceId;
+      o.textContent = d.label || word + " " + (i + 1);
+      sel.append(o);
+    });
+    // A device that's unplugged right now still shows, so the choice isn't lost.
+    if (chosen && !devs.some((d) => d.deviceId === chosen)) {
+      const o = document.createElement("option");
+      o.value = chosen; o.textContent = "Saved " + word.toLowerCase() + " (not plugged in)";
+      sel.append(o);
+    }
+    sel.value = chosen || "";
+  };
+  fill(inSel, "audioinput", "Microphone", VP.input);
+  if (CAN_PICK_OUTPUT) fill(outSel, "audiooutput", "Speaker", VP.output);
+  $("vs-noblank").hidden = list.some((d) => d.kind === "audioinput" && d.label) || !list.some((d) => d.kind === "audioinput");
+}
+
+function renderVoiceSettings() {
+  if (!$("vs-input")) return;
+  $("vs-output-row").hidden = !CAN_PICK_OUTPUT;
+  $("vs-output-note").hidden = CAN_PICK_OUTPUT;
+  $("vs-noise").checked = !!VP.noise;
+  $("vs-echo").checked = !!VP.echo;
+  renderMicTest();
+  fillDevices();
+}
+
+// Switch the mic I'm talking on without leaving the room.
+async function restartMic() {
+  if (!V.room) return;
+  let s;
+  try {
+    s = await navigator.mediaDevices.getUserMedia({ audio: micConstraints() });
+  } catch (e) {
+    return toast("Couldn't switch the mic: " + ((e && e.message) || e), true);
+  }
+  if (!V.room) { for (const t of s.getTracks()) t.stop(); return; }
+  const old = V.mic;
+  V.mic = s;
+  if (!old && !S.me.voice_muted && !V.deaf && V.muted) V.muted = false;
+  setMicOn();
+  const track = s.getAudioTracks()[0] || null;
+  for (const c of V.pcs.values()) {
+    if (c.kind !== "audio") continue;
+    const sender = (c.pc.getTransceivers && c.pc.getTransceivers()[0]?.sender) || (c.pc.getSenders && c.pc.getSenders()[0]);
+    if (sender) { try { await sender.replaceTrack(track); } catch {} }
+  }
+  if (old) for (const t of old.getTracks()) t.stop();
+  meter("me", s);
+  retrack();
+  renderVoice();
+}
+
+const MT = { stream: null, ctx: null, an: null, buf: null, timer: null, starting: false };
+async function startMicTest() {
+  if (MT.stream || MT.starting) return;
+  MT.starting = true;
+  renderMicTest();
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({ audio: micConstraints() });
+    if (!$("settings").open) { for (const t of s.getTracks()) t.stop(); return; }
+    MT.stream = s;
+    try {
+      MT.ctx = MT.ctx || V.ctx || new (window.AudioContext || window.webkitAudioContext)();
+      MT.ctx.resume?.();
+      MT.src = MT.ctx.createMediaStreamSource(s);
+      MT.an = MT.ctx.createAnalyser();
+      MT.an.fftSize = 1024;
+      MT.src.connect(MT.an);
+      MT.buf = new Uint8Array(MT.an.fftSize);
+    } catch { MT.an = null; }
+    MT.timer = setInterval(drawLevel, 60);
+    fillDevices();
+  } catch (e) {
+    toast(e && e.name === "NotAllowedError" ? "Your mic is blocked. Allow it for this site to test it." : "Couldn't open the mic: " + ((e && e.message) || e), true);
+  } finally {
+    MT.starting = false;
+    renderMicTest();
+  }
+}
+function stopMicTest() {
+  clearInterval(MT.timer); MT.timer = null;
+  if (MT.src) { try { MT.src.disconnect(); } catch {} MT.src = null; }
+  if (MT.stream) for (const t of MT.stream.getTracks()) t.stop();
+  MT.stream = null; MT.an = null;
+  const bar = $("vs-level");
+  if (bar) bar.style.setProperty("--level", "0");
+  renderMicTest();
+}
+function drawLevel() {
+  if (!MT.an) return;
+  MT.an.getByteTimeDomainData(MT.buf);
+  let sum = 0;
+  for (const v of MT.buf) { const d = (v - 128) / 128; sum += d * d; }
+  const rms = Math.sqrt(sum / MT.buf.length);
+  const level = Math.min(1, rms * 4);
+  $("vs-level").style.setProperty("--level", level.toFixed(3));
+}
+function renderMicTest() {
+  const b = $("vs-test");
+  if (!b) return;
+  b.textContent = MT.stream ? "Stop test" : MT.starting ? "Opening mic" : "Test mic";
+  b.disabled = MT.starting;
+  $("vs-level").classList.toggle("on", !!MT.stream);
+}
+
+async function micPrefsChanged() {
+  savePrefs();
+  if (MT.stream) { stopMicTest(); startMicTest(); }
+  if (V.room) await restartMic();
+}
+
+if ($("vs-input")) {
+  $("vs-input").onchange = () => { VP.input = $("vs-input").value; micPrefsChanged(); };
+  $("vs-output").onchange = () => { VP.output = $("vs-output").value; savePrefs(); applyOutputToCtx(); applyAllAudio(); };
+  $("vs-noise").onchange = () => { VP.noise = $("vs-noise").checked; micPrefsChanged(); };
+  $("vs-echo").onchange = () => { VP.echo = $("vs-echo").checked; micPrefsChanged(); };
+  $("vs-test").onclick = () => (MT.stream ? stopMicTest() : startMicTest());
+  $("settings").addEventListener("close", stopMicTest);
+  navigator.mediaDevices?.addEventListener?.("devicechange", () => { if ($("settings").open) fillDevices(); });
+}

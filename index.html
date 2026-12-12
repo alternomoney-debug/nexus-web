@@ -60,6 +60,7 @@
         <button class="vb-room" id="vb-room" type="button"></button>
       </div>
       <button class="icon-btn" id="vb-mute" type="button" title="Mute" aria-label="Mute"></button>
+      <button class="icon-btn" id="vb-deaf" type="button" title="Deafen" aria-label="Deafen"></button>
       <button class="icon-btn" id="vb-live" type="button" title="Go Live" aria-label="Go Live"></button>
       <button class="icon-btn vb-leave" id="vb-leave" type="button" title="Leave voice" aria-label="Leave voice"></button>
     </div>
@@ -153,6 +154,23 @@
       <span>Name color</span>
       <div class="swatches" id="swatches"></div>
       <input type="color" id="set-color" aria-label="Pick any color">
+    </div>
+    <div class="field voice-set" id="voice-set">
+      <span>Voice</span>
+      <label>Microphone
+        <select id="vs-input"></select>
+      </label>
+      <p class="vs-note" id="vs-noblank" hidden>Names show after you test the mic once.</p>
+      <label id="vs-output-row">Speaker
+        <select id="vs-output"></select>
+      </label>
+      <p class="vs-note" id="vs-output-note" hidden>Your browser picks the speaker.</p>
+      <div class="vs-test">
+        <button class="btn" type="button" id="vs-test">Test mic</button>
+        <div class="vs-level" id="vs-level"><i></i></div>
+      </div>
+      <label class="choice"><input type="checkbox" id="vs-noise"> Noise suppression</label>
+      <label class="choice"><input type="checkbox" id="vs-echo"> Echo cancellation</label>
     </div>
     <div class="admin" id="admin-box" hidden>
       <span>Admin</span>

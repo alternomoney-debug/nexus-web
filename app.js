@@ -332,7 +332,7 @@ function presencePayload() {
   return {
     user_id: S.me.id, username: S.me.username, color: S.me.color, sharing: !!v.live, status: S.me.status_text || "",
     avatar: S.me.avatar || "",
-    voice: v.voice || "", muted: !!v.muted, live: !!v.live,
+    voice: v.voice || "", muted: !!v.muted, deaf: !!v.deaf, live: !!v.live,
   };
 }
 
@@ -996,6 +996,7 @@ function openSettings() {
   renderSwatches();
   if (typeof renderAvatarField === "function") renderAvatarField();
   if (typeof renderAdminTools === "function") renderAdminTools();
+  if (typeof renderVoiceSettings === "function") renderVoiceSettings();
   $("settings").showModal();
 }
 function renderSwatches() {
