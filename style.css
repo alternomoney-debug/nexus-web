@@ -399,3 +399,11 @@ input[type=color] { width: 48px; height: 30px; border: 1px solid var(--line); bo
   .voice-people { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
   .tile-bar { opacity: 1; }
 }
+
+/* Discord sign-in */
+.auth-or {
+  display: flex; align-items: center; gap: 12px; margin: 18px 0; color: var(--faint); font-size: 13px;
+}
+.auth-or::before, .auth-or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.discord-btn { display: flex; align-items: center; justify-content: center; gap: 10px; }
+.discord-btn:hover { background: #5865f2; border-color: #5865f2; color: #fff; }

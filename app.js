@@ -141,6 +141,25 @@ function setRegistering(on) {
 }
 $("auth-switch").onclick = () => setRegistering(!registering);
 
+// Discord sign-in. Supabase sends people to Discord and back here with a session.
+$("auth-discord").onclick = async () => {
+  $("auth-error").textContent = "";
+  $("auth-discord").disabled = true;
+  const { error } = await sb.auth.signInWithOAuth({ provider: "discord", options: { redirectTo: location.origin } });
+  if (error) { $("auth-error").textContent = errText(error); $("auth-discord").disabled = false; }
+};
+
+// If a Discord sign-in came back with an error, show it and tidy the address bar.
+function oauthError() {
+  const q = new URLSearchParams(location.search), h = new URLSearchParams(location.hash.slice(1));
+  const msg = h.get("error_description") || q.get("error_description");
+  if (!msg && !h.get("error") && !q.get("error")) return "";
+  history.replaceState(null, "", location.pathname);
+  if (/database error saving new user/i.test(msg || "")) return "Discord sign-in worked, but Nexus couldn't make a profile for this account.";
+  if ((h.get("error") || q.get("error")) === "access_denied") return "Discord sign-in was cancelled.";
+  return "Discord sign-in didn't finish: " + (msg || "unknown error");
+}
+
 $("auth-form").onsubmit = async (ev) => {
   ev.preventDefault();
   const name = $("auth-user").value.trim();
@@ -183,8 +202,10 @@ sb.auth.onAuthStateChange((event, session) => {
 });
 
 (async () => {
+  const err = oauthError();
   const { data } = await sb.auth.getSession();
   if (!data.session) showAuth();
+  if (err) $("auth-error").textContent = err;
 })();
 
 async function start(uid) {
