@@ -1,29 +1,39 @@
-// Nexus Chat voice rooms and Go Live. Peer to peer: everyone in a room connects
-// to everyone else for voice, and a shared screen is only sent to the people who
-// click Watch on it. When two people can't reach each other directly (some
-// internet providers block it), the connection goes through a relay (TURN)
-// server whose login comes from the "files" function.
+// Nexus Chat voice rooms and Go Live. Everyone in a room connects to everyone
+// else for voice, and a shared screen is only sent to the people who click Watch
+// on it. Every connection goes through a relay (TURN) server, never straight
+// between two computers, so nobody in voice can see anyone else's IP address.
+// The relay login comes from the "files" function.
 "use strict";
 
 const VOICE_ROOMS = (CFG.voiceRooms && CFG.voiceRooms.length) ? CFG.voiceRooms : ["Lounge", "Gaming"];
-const STUN = [{ urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302", "stun:stun.cloudflare.com:3478"] }];
-let ICE = { iceServers: STUN };
-let iceUntil = 0;             // when the relay login runs out
+let ICE = null;               // relay servers, relay only
+let iceUntil = 0;             // when to fetch a fresh relay login
+let iceExpires = 0;           // when the current relay login stops working
 const STUCK_MS = 20000;       // after this long without connecting, say so
 const WATCHDOG_MS = 15000;    // the caller starts over if nothing connects in this long
 
 // Relay servers come from the function, so their login never sits in the site's code.
-async function loadIce() {
-  if (Date.now() < iceUntil) return;
+// Returns false when there's no working relay login, and then voice stays off
+// rather than falling back to direct connections that would show people's IPs.
+const isTurn = (x) => [].concat((x && x.urls) || []).some((u) => /^turns?:/.test(String(u)));
+async function loadIce(force = false) {
+  if (!force && ICE && Date.now() < iceUntil) return true;
   try {
     const call = sb.functions.invoke("files", { body: { action: "ice" } });
-    const { data } = await Promise.race([call, new Promise((r) => setTimeout(() => r({}), 5000))]);
-    if (Array.isArray(data?.iceServers) && data.iceServers.length) {
-      ICE = { iceServers: [...STUN, ...data.iceServers] };
-      iceUntil = Date.now() + Math.max(60, Math.min(Number(data.ttl) || 3600, 86400) - 300) * 1000;
-    } else iceUntil = Date.now() + 60000;
-  } catch { iceUntil = Date.now() + 60000; }
+    const { data } = await Promise.race([call, new Promise((r) => setTimeout(() => r({}), 8000))]);
+    const relays = Array.isArray(data?.iceServers) ? data.iceServers.filter(isTurn) : [];
+    if (relays.length) {
+      const ttl = Math.max(120, Math.min(Number(data.ttl) || 3600, 86400));
+      ICE = { iceServers: relays, iceTransportPolicy: "relay" };
+      iceExpires = Date.now() + ttl * 1000;
+      iceUntil = Date.now() + (ttl - 90) * 1000;
+    }
+  } catch {}
+  return !!ICE && Date.now() < iceExpires;
 }
+const RELAY_DOWN = "Voice couldn't reach its relay server, so it stayed off to keep IP addresses private. Try again in a minute.";
+// Long calls get a fresh relay login before the old one runs out.
+setInterval(() => { if (V.room && Date.now() > iceUntil) loadIce(); }, 30000);
 const PHONE = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 const CAN_SHARE = !PHONE && !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
 // Go Live quality: height -> size, and how many bits a second each one gets at 30 fps.
@@ -130,6 +140,7 @@ async function joinVoice(room) {
   if (S.me.voice_muted) V.muted = true;
   V.joining = true;
   try {
+    if (!(await loadIce())) return toast(RELAY_DOWN, true);
     if (V.room) await leaveVoice();
     try {
       V.ctx = V.ctx || new (window.AudioContext || window.webkitAudioContext)();
@@ -144,7 +155,6 @@ async function joinVoice(room) {
       V.mic = null;
       toast("Your mic is blocked, so you joined listening only. Allow the mic for this site to talk.", true);
     }
-    await loadIce();
     V.room = room;
     V.sid = rid();
     V.members = new Map();
@@ -225,7 +235,8 @@ function signal(to, msg) {
 function newPc(kind, peer, id) {
   const key = kind + ":" + peer;
   closePc(key);
-  const pc = new RTCPeerConnection(ICE);
+  // Relay only, even while a fresh login is being fetched in the background.
+  const pc = new RTCPeerConnection(ICE || { iceServers: [], iceTransportPolicy: "relay" });
   const c = { pc, id: id || rid(), kind, peer, queue: [], timer: null, out: [], outTimer: null, watchdog: null };
   V.pcs.set(key, c);
   if (kind === "audio" && !V.tries.has(peer)) {
@@ -281,6 +292,7 @@ function retry(c) {
   const key = c.kind + ":" + c.peer;
   closePc(key);
   if (!V.room || !V.members.has(c.peer)) return;
+  if (Date.now() > iceUntil) loadIce();
   setTimeout(() => {
     if (!V.room || !V.members.has(c.peer) || V.pcs.has(key)) return;
     if (c.kind === "audio" && S.me.id < c.peer) startAudio(c.peer);
