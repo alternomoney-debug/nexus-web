@@ -7,6 +7,9 @@
 <meta name="description" content="Nexus, a small chat for friends.">
 <meta name="theme-color" content="#0b0d11">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="theme-color" content="#0b0d11">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,500;12..96,700;12..96,800&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&display=swap" rel="stylesheet">
@@ -87,6 +90,22 @@
     </div>
   </aside>
   <div class="scrim" id="scrim"></div>
+  <div class="status-pop" id="status-pop" hidden>
+    <div class="st-states" id="st-states"></div>
+    <label class="st-field">Status
+      <input id="st-text" maxlength="80" placeholder="What are you up to?">
+    </label>
+    <label class="st-field">Clear after
+      <select id="st-clear"></select>
+    </label>
+    <p class="st-left" id="st-left"></p>
+    <div class="st-foot">
+      <button class="btn danger-text" type="button" id="st-remove">Clear status</button>
+      <span class="grow"></span>
+      <button class="btn" type="button" id="st-more">Profile</button>
+      <button class="btn primary" type="button" id="st-save">Save</button>
+    </div>
+  </div>
 
   <main class="main">
     <header class="main-head">
@@ -247,6 +266,25 @@
       </div>
       <label class="choice"><input type="checkbox" id="ls-audio"> Share sound from the tab or screen</label>
       <p class="vs-note">When you pick what to share, tick the share audio box there too.</p>
+    </div>
+    <div class="field notify-set" id="notify-set">
+      <span>Desktop notifications</span>
+      <label>Notify me about
+        <select id="nt-mode">
+          <option value="all">Every new message</option>
+          <option value="dms">DMs and @mentions</option>
+          <option value="off">Nothing</option>
+        </select>
+      </label>
+      <div class="nt-row">
+        <button class="btn" type="button" id="nt-allow" hidden>Turn on notifications</button>
+        <p class="vs-note" id="nt-state"></p>
+      </div>
+    </div>
+    <div class="field app-set" id="app-set" hidden>
+      <span>App</span>
+      <button class="btn" type="button" id="install-app" hidden>Install Nexus</button>
+      <p class="vs-note" id="install-note"></p>
     </div>
     <div class="admin" id="admin-box" hidden>
       <span>Admin</span>
@@ -427,5 +465,8 @@
 <script src="gifs.js"></script>
 <script src="emoji.js"></script>
 <script src="calls.js"></script>
+<script src="status.js"></script>
+<script src="notify.js"></script>
+<script src="pwa.js"></script>
 </body>
 </html>
