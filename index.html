@@ -172,6 +172,27 @@
       <label class="choice"><input type="checkbox" id="vs-noise"> Noise suppression</label>
       <label class="choice"><input type="checkbox" id="vs-echo"> Echo cancellation</label>
     </div>
+    <div class="field live-set" id="live-set" hidden>
+      <span>Go Live</span>
+      <div class="ls-row">
+        <label>Quality
+          <select id="ls-res">
+            <option value="480">480p</option>
+            <option value="720">720p</option>
+            <option value="1080">1080p</option>
+          </select>
+        </label>
+        <label>Frame rate
+          <select id="ls-fps">
+            <option value="15">15 fps</option>
+            <option value="30">30 fps</option>
+            <option value="60">60 fps</option>
+          </select>
+        </label>
+      </div>
+      <label class="choice"><input type="checkbox" id="ls-audio"> Share sound from the tab or screen</label>
+      <p class="vs-note">When you pick what to share, tick the share audio box there too.</p>
+    </div>
     <div class="admin" id="admin-box" hidden>
       <span>Admin</span>
       <div class="row">

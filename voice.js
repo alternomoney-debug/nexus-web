@@ -26,7 +26,15 @@ async function loadIce() {
 }
 const PHONE = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 const CAN_SHARE = !PHONE && !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
-const SCREEN_BITRATE = 2500000;
+// Go Live quality: height -> size, and how many bits a second each one gets at 30 fps.
+const LIVE_RES = { 480: [854, 480, 1200000], 720: [1280, 720, 2500000], 1080: [1920, 1080, 4500000] };
+const LIVE_FPS = [15, 30, 60];
+function liveSize() {
+  const res = LIVE_RES[VP.live.res] ? VP.live.res : 720;
+  const fps = LIVE_FPS.includes(VP.live.fps) ? VP.live.fps : 30;
+  const [w, h, bits] = LIVE_RES[res];
+  return { res, fps, w, h, bitrate: Math.round(bits * (fps >= 60 ? 1.5 : fps <= 15 ? 0.7 : 1)) };
+}
 
 const V = {
   room: null,          // room I'm in
@@ -58,10 +66,11 @@ const V = {
 // Kept on this device only: which mic and speaker, the two filters, and how loud each person is.
 const VP_KEY = "nexus-voice-prefs";
 const VP = (() => {
-  const d = { input: "", output: "", noise: true, echo: true, vol: {} };
+  const obj = (x) => (x && typeof x === "object" ? x : {});
+  const d = { input: "", output: "", noise: true, echo: true, vol: {}, live: { res: 720, fps: 30, audio: true }, svol: {}, smute: {} };
   try {
-    const v = JSON.parse(localStorage.getItem(VP_KEY) || "{}");
-    return { ...d, ...v, vol: (v && typeof v.vol === "object" && v.vol) || {} };
+    const v = obj(JSON.parse(localStorage.getItem(VP_KEY) || "{}"));
+    return { ...d, ...v, vol: obj(v.vol), live: { ...d.live, ...obj(v.live) }, svol: obj(v.svol), smute: obj(v.smute) };
   } catch { return d; }
 })();
 function savePrefs() { try { localStorage.setItem(VP_KEY, JSON.stringify(VP)); } catch {} }
@@ -82,6 +91,7 @@ const rid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Math.random(
 const roomKey = (r) => r.toLowerCase().replace(/[^a-z0-9]+/g, "-");
 const voiceView = (r) => "voice:" + r;
 const ICONS = {
+  speakerOff: '<path fill="currentColor" d="M4 9v6h4l5 4V5L8 9zm12.6 3 2.7-2.7-1.4-1.4-2.7 2.7-2.7-2.7-1.4 1.4 2.7 2.7-2.7 2.7 1.4 1.4 2.7-2.7 2.7 2.7 1.4-1.4z"/>',
   speaker: '<path fill="currentColor" d="M4 9v6h4l5 4V5L8 9zm12.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/>',
   mic: '<path fill="currentColor" d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-3.1A7 7 0 0 0 19 11z"/>',
   micOff: '<path fill="currentColor" d="M19 11h-2a5 5 0 0 1-.7 2.5l1.5 1.5A7 7 0 0 0 19 11zm-4 .2V5a3 3 0 0 0-5.9-.8zM4.3 3 3 4.3l6 6V11a3 3 0 0 0 4.4 2.7l1.6 1.6A5 5 0 0 1 7 11H5a7 7 0 0 0 6 6.9V21h2v-3.1a7 7 0 0 0 3.4-1.4l3.3 3.3 1.3-1.3z"/>',
@@ -309,7 +319,7 @@ async function startScreenTo(viewer) {
     const c = newPc("screen-out", viewer);
     for (const t of V.screen.getTracks()) {
       const init = { direction: "sendonly", streams: [V.screen] };
-      if (t.kind === "video") init.sendEncodings = [{ maxBitrate: SCREEN_BITRATE, maxFramerate: 30 }];
+      if (t.kind === "video") { const q = liveSize(); init.sendEncodings = [{ maxBitrate: q.bitrate, maxFramerate: q.fps }]; }
       c.pc.addTransceiver(t, init);
     }
     await sendOffer(c);
@@ -454,12 +464,14 @@ function toggleDeaf() {
 async function goLive() {
   if (!V.room || V.screen || !CAN_SHARE) return;
   let s;
+  const q = liveSize();
+  const sound = !!VP.live.audio;
   try {
     s = await navigator.mediaDevices.getDisplayMedia({
-      video: { width: { ideal: 1280, max: 1280 }, height: { ideal: 720, max: 720 }, frameRate: { ideal: 30, max: 30 } },
+      video: { width: { ideal: q.w, max: q.w }, height: { ideal: q.h, max: q.h }, frameRate: { ideal: q.fps, max: q.fps } },
       // Keeps the voice chat itself out of the shared sound where Chrome supports it.
-      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, suppressLocalAudioPlayback: false, restrictOwnAudio: true },
-      systemAudio: "include",
+      audio: sound ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false, suppressLocalAudioPlayback: false, restrictOwnAudio: true } : false,
+      systemAudio: sound ? "include" : "exclude",
       selfBrowserSurface: "exclude",
       surfaceSwitching: "include",
     });
@@ -469,9 +481,10 @@ async function goLive() {
   }
   if (!V.room) { for (const t of s.getTracks()) t.stop(); return; }
   V.screen = s;
+  V.screenMuted = false;
   const v = s.getVideoTracks()[0];
   if (v) {
-    try { v.contentHint = "motion"; } catch {}
+    try { v.contentHint = q.fps >= 30 ? "motion" : "detail"; } catch {}
     v.addEventListener("ended", () => { if (V.screen === s) stopLive(); });
   }
   retrack();
@@ -739,6 +752,8 @@ function renderStage() {
       if (id === "me") v.muted = true;
       const bar = el("div", "tile-bar");
       bar.append(el("span", "tile-name", nameOf(id)));
+      if (id === "me") liveOwnControls(bar);
+      else streamControls(bar, id, v);
       const full = el("button", "icon-btn");
       full.title = "Full screen"; full.setAttribute("aria-label", "Full screen");
       full.append(icon("full", 16));
@@ -750,12 +765,14 @@ function renderStage() {
         bar.append(x);
       }
       t.append(v, el("div", "tile-wait", "Connecting"), bar);
-      t.ondblclick = () => fullscreen(t);
+      t.ondblclick = (e) => { if (!e.target.closest(".tile-bar")) fullscreen(t); };
+      t.refresh = () => bar.refresh?.();
       V.tiles.set(id, t);
     }
     const stream = id === "me" ? V.screen : V.inbound.get(id);
     const v = t.querySelector("video");
     if (v.srcObject !== (stream || null)) { v.srcObject = stream || null; v.play?.()?.catch?.(() => {}); }
+    t.refresh?.();
     t.classList.toggle("waiting", !stream);
     stage.append(t);
   }
@@ -927,6 +944,7 @@ async function fillDevices() {
 }
 
 function renderVoiceSettings() {
+  renderLiveSettings();
   if (!$("vs-input")) return;
   $("vs-output-row").hidden = !CAN_PICK_OUTPUT;
   $("vs-output-note").hidden = CAN_PICK_OUTPUT;
@@ -1029,4 +1047,120 @@ if ($("vs-input")) {
   $("vs-test").onclick = () => (MT.stream ? stopMicTest() : startMicTest());
   $("settings").addEventListener("close", stopMicTest);
   navigator.mediaDevices?.addEventListener?.("devicechange", () => { if ($("settings").open) fillDevices(); });
+}
+
+// ------------------------------------------------------------------ Go Live controls
+// On my own stream: turn its sound off and on, and change the quality while live.
+function liveOwnControls(bar) {
+  const snd = el("button", "icon-btn tile-snd");
+  snd.type = "button";
+  snd.onclick = (e) => { e.stopPropagation(); toggleStreamSound(); };
+  const res = el("select", "tile-sel");
+  res.setAttribute("aria-label", "Stream quality");
+  for (const r of Object.keys(LIVE_RES)) { const o = document.createElement("option"); o.value = r; o.textContent = r + "p"; res.append(o); }
+  const fps = el("select", "tile-sel");
+  fps.setAttribute("aria-label", "Frame rate");
+  for (const f of LIVE_FPS) { const o = document.createElement("option"); o.value = String(f); o.textContent = f + " fps"; fps.append(o); }
+  const pick = () => setLiveQuality(Number(res.value), Number(fps.value));
+  res.onchange = pick; fps.onchange = pick;
+  for (const x of [res, fps]) x.onclick = (e) => e.stopPropagation();
+  bar.append(snd, res, fps);
+  bar.refresh = () => {
+    const has = !!V.screen && V.screen.getAudioTracks().length > 0;
+    snd.hidden = !has;
+    snd.replaceChildren(icon(V.screenMuted ? "speakerOff" : "speaker", 16));
+    snd.classList.toggle("on", !!V.screenMuted);
+    snd.title = V.screenMuted ? "Turn stream sound on" : "Turn stream sound off";
+    snd.setAttribute("aria-label", snd.title);
+    const q = liveSize();
+    res.value = String(q.res); fps.value = String(q.fps);
+  };
+}
+
+function toggleStreamSound() {
+  if (!V.screen) return;
+  V.screenMuted = !V.screenMuted;
+  for (const t of V.screen.getAudioTracks()) t.enabled = !V.screenMuted;
+  V.tiles.get("me")?.refresh();
+}
+
+async function setLiveQuality(res, fps) {
+  VP.live = { ...VP.live, res, fps };
+  savePrefs();
+  renderLiveSettings();
+  const q = liveSize();
+  const v = V.screen && V.screen.getVideoTracks()[0];
+  if (v) {
+    try { await v.applyConstraints({ width: { ideal: q.w, max: q.w }, height: { ideal: q.h, max: q.h }, frameRate: { ideal: q.fps, max: q.fps } }); } catch {}
+    try { v.contentHint = q.fps >= 30 ? "motion" : "detail"; } catch {}
+  }
+  for (const c of V.pcs.values()) {
+    if (c.kind !== "screen-out") continue;
+    for (const t of c.pc.getTransceivers ? c.pc.getTransceivers() : []) {
+      const snd = t.sender;
+      if (!snd || !snd.track || snd.track.kind !== "video" || !snd.getParameters) continue;
+      try {
+        const prm = snd.getParameters();
+        if (!prm.encodings || !prm.encodings.length) prm.encodings = [{}];
+        prm.encodings[0].maxBitrate = q.bitrate;
+        prm.encodings[0].maxFramerate = q.fps;
+        await snd.setParameters(prm);
+      } catch {}
+    }
+  }
+  V.tiles.get("me")?.refresh();
+}
+
+// On someone else's stream: its own volume and mute, kept apart from their mic.
+const streamVol = (id) => { const v = Number(VP.svol[id]); return Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 1; };
+function streamControls(bar, id, video) {
+  const mute = el("button", "icon-btn tile-snd");
+  mute.type = "button";
+  const range = document.createElement("input");
+  range.type = "range"; range.min = "0"; range.max = "100"; range.step = "5";
+  range.className = "tile-vol";
+  range.setAttribute("aria-label", "Stream volume");
+  const apply = () => {
+    const muted = !!VP.smute[id];
+    video.muted = muted;
+    video.volume = streamVol(id);
+    range.value = String(Math.round(streamVol(id) * 100));
+    mute.replaceChildren(icon(muted || streamVol(id) === 0 ? "speakerOff" : "speaker", 16));
+    mute.classList.toggle("on", muted);
+    mute.title = muted ? "Unmute stream" : "Mute stream";
+    mute.setAttribute("aria-label", mute.title);
+    range.title = "Stream volume " + range.value + "%";
+  };
+  mute.onclick = (e) => {
+    e.stopPropagation();
+    if (VP.smute[id]) delete VP.smute[id]; else VP.smute[id] = true;
+    // Unmuting at 0% would still be silent, so it comes back at half.
+    if (!VP.smute[id] && streamVol(id) === 0) VP.svol[id] = 0.5;
+    savePrefs(); apply();
+  };
+  range.oninput = () => {
+    const v = Number(range.value) / 100;
+    if (v === 1) delete VP.svol[id]; else VP.svol[id] = v;
+    if (v > 0 && VP.smute[id]) delete VP.smute[id];
+    savePrefs(); apply();
+  };
+  range.onclick = (e) => e.stopPropagation();
+  bar.append(mute, range);
+  bar.refresh = apply;
+  apply();
+}
+
+function renderLiveSettings() {
+  const box = $("live-set");
+  if (!box) return;
+  box.hidden = !CAN_SHARE;
+  const q = liveSize();
+  $("ls-res").value = String(q.res);
+  $("ls-fps").value = String(q.fps);
+  $("ls-audio").checked = !!VP.live.audio;
+}
+if ($("ls-res")) {
+  $("ls-res").onchange = () => setLiveQuality(Number($("ls-res").value), Number($("ls-fps").value));
+  $("ls-fps").onchange = () => setLiveQuality(Number($("ls-res").value), Number($("ls-fps").value));
+  $("ls-audio").onchange = () => { VP.live = { ...VP.live, audio: $("ls-audio").checked }; savePrefs(); };
 }

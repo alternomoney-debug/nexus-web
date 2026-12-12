@@ -545,7 +545,7 @@ img.att-media { cursor: zoom-in; }
 .admin .btn:disabled { opacity: .45; }
 
 /* voice settings */
-.voice-set select {
+.voice-set select, .live-set select {
   font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line);
   border-radius: 10px; padding: 8px 10px; width: 100%;
 }
@@ -575,3 +575,14 @@ img.att-media { cursor: zoom-in; }
 .vol-pct { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .vol-range { width: 100%; accent-color: var(--accent); padding: 0; }
 .vol-pop .btn { justify-self: end; }
+
+/* Go Live settings and stream controls */
+.ls-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.tile-snd { color: var(--ink); width: 30px; height: 30px; }
+.tile-snd.on { color: var(--danger); }
+.tile-sel {
+  font: inherit; font-size: 13px; color: var(--ink); background: rgba(11,13,17,.7);
+  border: 1px solid var(--line); border-radius: 8px; padding: 4px 6px;
+}
+.tile-vol { width: 110px; accent-color: var(--accent); padding: 0; }
+@media (hover: none) { .tile-bar { opacity: 1; } }
