@@ -136,6 +136,15 @@
 <dialog class="modal" id="settings">
   <form method="dialog" class="modal-body" id="settings-form">
     <h2>Settings</h2>
+    <div class="field">
+      <span>Profile picture</span>
+      <div class="avatar-field">
+        <div class="avatar-preview" id="avatar-preview"></div>
+        <button class="btn" type="button" id="avatar-pick-btn">Upload picture</button>
+        <button class="btn danger-text" type="button" id="avatar-remove" hidden>Remove</button>
+        <input type="file" id="avatar-pick" accept="image/*" hidden>
+      </div>
+    </div>
     <label>Status
       <input id="set-status" maxlength="80" placeholder="What are you up to?">
     </label>
@@ -171,5 +180,6 @@
 <script src="app.js"></script>
 <script src="voice.js"></script>
 <script src="files.js"></script>
+<script src="avatars.js"></script>
 </body>
 </html>

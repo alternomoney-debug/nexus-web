@@ -58,10 +58,11 @@ function toast(text, err = false) {
   setTimeout(() => t.remove(), err ? 5000 : 2600);
 }
 
-function avatar(name, color, size = "", dot = null) {
+function avatar(name, color, size = "", dot = null, uid = null) {
   const wrap = el("div", "avatar-wrap");
   const a = el("div", "avatar " + size, (name || "?").charAt(0).toUpperCase());
   a.style.background = color || "#a2d2ff";
+  if (uid && typeof applyAvatar === "function") applyAvatar(a, uid);
   wrap.append(a);
   if (dot !== null) wrap.append(el("span", "dot" + (dot ? " on" : "")));
   return wrap;
@@ -309,6 +310,7 @@ function presencePayload() {
   const v = typeof voiceMeta === "function" ? voiceMeta() : {};
   return {
     user_id: S.me.id, username: S.me.username, color: S.me.color, sharing: !!v.live, status: S.me.status_text || "",
+    avatar: S.me.avatar || "",
     voice: v.voice || "", muted: !!v.muted, live: !!v.live,
   };
 }
@@ -324,6 +326,7 @@ function connectRealtime() {
       for (const metas of Object.values(ch.presenceState())) {
         for (const p of metas) if (p.user_id) S.online.set(p.user_id, p);
       }
+      if (typeof noteAvatar === "function") { for (const p of S.online.values()) noteAvatar(p.user_id, p.avatar); refreshAvatars(); }
       renderOnline();
       renderSidebar();
       if (S.view === "friends") renderFriends();
@@ -424,7 +427,7 @@ function onFriendshipChange({ eventType, new: row, old }) {
 
 // ------------------------------------------------------------------ sidebar and header
 function renderMe() {
-  $("me-avatar").replaceChildren(avatar(S.me.username, S.me.color, "", true).firstChild);
+  $("me-avatar").replaceChildren(avatar(S.me.username, S.me.color, "", true, S.me.id).firstChild);
   $("me-name").textContent = S.me.username;
   $("me-name").style.color = S.me.color;
   $("me-status").textContent = S.me.status_text || "Set a status";
@@ -453,7 +456,7 @@ function renderSidebar() {
   for (const d of dms) {
     const on = S.online.get(d.id);
     const b = el("button", "dm" + (S.view === d.key ? " active" : "") + (d.c.unread ? " unread" : ""));
-    b.append(avatar(d.name, colorOf(d.id), "sm", !!on));
+    b.append(avatar(d.name, colorOf(d.id), "sm", !!on, d.id));
     const t = el("div", "dm-text");
     t.append(el("span", "dm-name", d.name));
     const sub = on?.status || (d.c.last ? (d.c.last.author_id === S.me.id ? "You: " : "") + (d.c.last.content || (d.c.last.attachment ? "Sent a file" : "")) : "");
@@ -489,7 +492,7 @@ function renderOnline() {
   list.replaceChildren();
   for (const p of people) {
     const row = el("div", "member");
-    row.append(avatar(p.username, p.color, "sm", true));
+    row.append(avatar(p.username, p.color, "sm", true, p.user_id));
     const t = el("div", "m-text");
     const n = el("div", "m-name", p.username);
     n.style.color = p.color;
@@ -595,7 +598,7 @@ function messageNode(m, first, mention) {
     n.append(r);
   }
   if (first) {
-    const a = avatar(m.author_name, colorOf(m.author_id), "lg").firstChild;
+    const a = avatar(m.author_name, colorOf(m.author_id), "lg", null, m.author_id).firstChild;
     n.append(a);
     const head = el("div", "msg-head");
     const who = el("span", "msg-author", m.author_name);
@@ -828,7 +831,7 @@ for (const t of document.querySelectorAll(".tab")) t.onclick = () => { S.friends
 
 function personRow(id, name, sub, online, actions) {
   const row = el("div", "person");
-  row.append(avatar(name, colorOf(id), "lg", online));
+  row.append(avatar(name, colorOf(id), "lg", online, id));
   const t = el("div", "p-text");
   const n = el("div", "p-name", name);
   n.style.color = colorOf(id);
@@ -952,6 +955,7 @@ function openSettings() {
   $("set-status").value = S.me.status_text || "";
   $("set-color").value = S.me.color;
   renderSwatches();
+  if (typeof renderAvatarField === "function") renderAvatarField();
   $("settings").showModal();
 }
 function renderSwatches() {

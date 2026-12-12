@@ -30,12 +30,16 @@ const fail = (error: string, status = 400) => reply({ error }, status);
 // Links to a channel's files live under big/ or small/, then the channel with ":" as "~".
 const CHANNEL = /^(global|dm:[a-z0-9_.-]+:[a-z0-9_.-]+)$/;
 const PATH = /^(big|small)\/(global|dm~[a-z0-9_.-]+~[a-z0-9_.-]+)\/[0-9a-f-]{36}(\.[a-z0-9]{1,10})?$/;
+// Profile pictures live under avatars/<user id>/ and are kept until replaced.
+const AVATAR = /^avatars\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.(webp|png|jpg)$/;
+const AVATAR_TYPES: Record<string, string> = { "image/webp": "webp", "image/png": "png", "image/jpeg": "jpg" };
+const AVATAR_MAX = 1024 * 1024;
 
-async function presign(method: string, path: string, seconds: number, query: Record<string, string> = {}, signHeaders: Record<string, string> = {}) {
+async function presign(method: string, path: string, seconds: number, query: Record<string, string> = {}, signHeaders: Record<string, string> = {}, datetime?: string) {
   const url = new URL(objectUrl(path));
   url.searchParams.set("X-Amz-Expires", String(seconds));
   for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v);
-  const s = new AwsV4Signer({ ...keys, method, url: url.toString(), headers: signHeaders, signQuery: true, allHeaders: true });
+  const s = new AwsV4Signer({ ...keys, method, url: url.toString(), headers: signHeaders, signQuery: true, allHeaders: true, datetime });
   return (await s.sign()).url.toString();
 }
 
@@ -124,6 +128,43 @@ Deno.serve(async (req) => {
         const { data: admin } = await sb.rpc("is_admin");
         if (!admin) return fail("Only the sender can delete that file.", 403);
       }
+      const r = await b2("DELETE", objectUrl(path));
+      if (!r.ok && r.status !== 404) return fail(`Backblaze couldn't delete it (${r.status}).`, 502);
+      return reply({ ok: true });
+    }
+
+    if (body.action === "avatar-upload") {
+      const size = Number(body.size);
+      const ext = AVATAR_TYPES[String(body.type ?? "")];
+      if (!ext) return fail("Profile pictures have to be WebP, PNG or JPEG.");
+      if (!Number.isInteger(size) || size < 1) return fail("That picture is empty.");
+      if (size > AVATAR_MAX) return fail("Profile pictures can be up to 1 MB.");
+      const { data: banned } = await sb.rpc("is_banned");
+      if (banned) return fail("You can't change your profile picture right now.", 403);
+      await ensureCors();
+      const path = `avatars/${me.id}/${crypto.randomUUID()}.${ext}`;
+      const url = await presign("PUT", path, 900, {}, { "content-type": String(body.type), "content-length": String(size) });
+      return reply({ path, url, note: corsNote || undefined });
+    }
+
+    if (body.action === "avatar-urls") {
+      const paths: string[] = [...new Set<string>((Array.isArray(body.paths) ? body.paths : []).filter((p: unknown) => typeof p === "string" && AVATAR.test(p)))].slice(0, 200);
+      // Signed as of the start of today (UTC), so a picture keeps the same link all day
+      // and the browser can reuse its copy instead of downloading it again.
+      const day = new Date().toISOString().slice(0, 10);
+      const datetime = day.replaceAll("-", "") + "T000000Z";
+      const urls: Record<string, string> = {};
+      for (const p of paths) {
+        urls[p] = await presign("GET", p, 2 * 86400, { "response-cache-control": "private, max-age=86400" }, {}, datetime);
+      }
+      return reply({ urls, day });
+    }
+
+    if (body.action === "avatar-delete") {
+      const path = String(body.path ?? "");
+      if (!AVATAR.test(path) || !path.startsWith(`avatars/${me.id}/`)) return fail("That isn't one of your pictures.", 403);
+      const { data: prof } = await sb.from("profiles").select("avatar").eq("id", me.id).maybeSingle();
+      if (prof?.avatar === path) return fail("That's your current picture.");
       const r = await b2("DELETE", objectUrl(path));
       if (!r.ok && r.status !== 404) return fail(`Backblaze couldn't delete it (${r.status}).`, 502);
       return reply({ ok: true });

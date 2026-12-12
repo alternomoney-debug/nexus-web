@@ -458,7 +458,7 @@ function renderVoiceSide() {
     for (const p of people) {
       const row = el("div", "voice-member");
       row.dataset.vu = p.user_id;
-      row.append(avatar(p.username, p.color, "xs").firstChild);
+      row.append(avatar(p.username, p.color, "xs", null, p.user_id).firstChild);
       const n = el("span", "vm-name", p.username);
       row.append(n, tags(p));
       box.append(row);
@@ -531,7 +531,7 @@ function renderVoiceView() {
     const me = p.user_id === S.me.id;
     const card = el("div", "voice-card");
     card.dataset.vu = p.user_id;
-    const av = avatar(p.username, p.color, "xl").firstChild;
+    const av = avatar(p.username, p.color, "xl", null, p.user_id).firstChild;
     card.append(av);
     const name = el("div", "vc-name");
     name.append(el("span", "", me ? p.username + " (you)" : p.username), tags(p));
