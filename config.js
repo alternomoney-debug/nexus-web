@@ -3,4 +3,6 @@
 window.NEXUS_CONFIG = {
   url: "https://yancvlknxsqxwhswscll.supabase.co",
   key: "sb_publishable_furfuUPK69P7kNsY_fZLhg_H6s7uhIg",
+  // Voice rooms shown in the sidebar. Rename or add more here.
+  voiceRooms: ["Lounge", "Gaming"],
 };

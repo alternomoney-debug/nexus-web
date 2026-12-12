@@ -44,8 +44,19 @@
       <button class="nav-item" data-view="global"><span class="hash">#</span> global<span class="badge" id="badge-global" hidden></span></button>
       <button class="nav-item" data-view="friends"><span class="nav-ico" aria-hidden="true">&#9787;</span> Friends<span class="badge" id="badge-friends" hidden></span></button>
     </nav>
+    <div class="side-label">Voice</div>
+    <div class="voice-list" id="voice-list"></div>
     <div class="side-label">Direct messages</div>
     <div class="dm-list" id="dm-list"></div>
+    <div class="voice-bar" id="voice-bar" hidden>
+      <div class="vb-text">
+        <span class="vb-state" id="vb-state">Voice connected</span>
+        <button class="vb-room" id="vb-room" type="button"></button>
+      </div>
+      <button class="icon-btn" id="vb-mute" type="button" title="Mute" aria-label="Mute"></button>
+      <button class="icon-btn" id="vb-live" type="button" title="Go Live" aria-label="Go Live"></button>
+      <button class="icon-btn vb-leave" id="vb-leave" type="button" title="Leave voice" aria-label="Leave voice"></button>
+    </div>
     <div class="me" id="me">
       <div class="avatar-wrap" id="me-avatar"></div>
       <div class="me-text">
@@ -96,6 +107,12 @@
       </div>
       <div class="friends-body" id="friends-body"></div>
     </section>
+    <!-- Voice room view -->
+    <section class="voice" id="voice-view" hidden>
+      <div class="stage" id="stage" hidden></div>
+      <div class="voice-people" id="voice-people"></div>
+      <div class="voice-controls" id="voice-controls"></div>
+    </section>
   </main>
 
   <aside class="members" id="members">
@@ -135,9 +152,11 @@
 
 <div class="emoji-pop" id="emoji-pop" hidden></div>
 <div class="toasts" id="toasts"></div>
+<div id="voice-audio" hidden></div>
 
 <script src="vendor/supabase.js"></script>
 <script src="config.js"></script>
 <script src="app.js"></script>
+<script src="voice.js"></script>
 </body>
 </html>

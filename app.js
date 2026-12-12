@@ -7,6 +7,8 @@ const sb = window.supabase.createClient(CFG.url, CFG.key, {
 });
 
 const GLOBAL = "global";
+// Views that show messages: #global and DMs (not Friends or a voice room).
+const isChat = (v) => v === GLOBAL || v.startsWith("dm:");
 const PAGE = 60;
 const EMOJI = ["👍", "❤️", "😂", "😮", "😢", "🔥", "🎉", "👀", "💀", "🙏", "😭", "👎", "✅", "🤔", "😎", "🫡"];
 const COLORS = ["#a2d2ff", "#5b9be6", "#9cc4f2", "#b8f2c8", "#4fbf7f", "#ffe08a", "#ffb46b", "#ff8f8f", "#e86a6a", "#f5a8d4", "#c9a7ff", "#f1f3f5"];
@@ -208,6 +210,7 @@ async function start(uid) {
 }
 
 function stop() {
+  if (typeof leaveVoice === "function") leaveVoice();
   if (S.rt) sb.removeChannel(S.rt);
   S.rt = null;
   S.me = null;
@@ -270,7 +273,11 @@ async function loadHistory(key, older = false) {
 
 // ------------------------------------------------------------------ realtime
 function presencePayload() {
-  return { user_id: S.me.id, username: S.me.username, color: S.me.color, sharing: false, status: S.me.status_text || "" };
+  const v = typeof voiceMeta === "function" ? voiceMeta() : {};
+  return {
+    user_id: S.me.id, username: S.me.username, color: S.me.color, sharing: !!v.live, status: S.me.status_text || "",
+    voice: v.voice || "", muted: !!v.muted, live: !!v.live,
+  };
 }
 
 function connectRealtime() {
@@ -288,6 +295,7 @@ function connectRealtime() {
       renderSidebar();
       if (S.view === "friends") renderFriends();
       else renderHead();
+      if (typeof renderVoice === "function") renderVoice();
     })
     .on("broadcast", { event: "typing" }, ({ payload }) => {
       if (!payload || payload.username === S.me.username) return;
@@ -307,7 +315,7 @@ function connectRealtime() {
         // Catch up on anything missed while the connection was down.
         await loadFriends();
         for (const [key, c] of S.channels) if (c.loaded) await loadHistory(key);
-        if (S.view !== "friends") renderMessages(true);
+        if (isChat(S.view)) renderMessages(true);
       }
       joinedBefore = true;
     }
@@ -361,7 +369,7 @@ function onReactionChange({ eventType, new: row, old }) {
     const list = S.reactions.get(old.message_id);
     if (list) S.reactions.set(old.message_id, list.filter((r) => !(r.user_id === old.user_id && r.emoji === old.emoji)));
   }
-  if (S.view !== "friends") renderMessages();
+  if (isChat(S.view)) renderMessages();
 }
 
 function onFriendshipChange({ eventType, new: row, old }) {
@@ -432,6 +440,7 @@ function renderHead() {
   const title = $("head-title"), sub = $("head-sub");
   if (S.view === GLOBAL) { title.textContent = "# global"; sub.textContent = "Everyone on Nexus"; }
   else if (S.view === "friends") { title.textContent = "Friends"; sub.textContent = ""; }
+  else if (S.view.startsWith("voice:")) { const r = S.view.slice(6); title.textContent = r; sub.textContent = voiceSub(r); }
   else {
     const f = friendByChannel(S.view);
     title.textContent = f ? f.name : "Direct message";
@@ -452,7 +461,7 @@ function renderOnline() {
     const n = el("div", "m-name", p.username);
     n.style.color = p.color;
     t.append(n);
-    const s = p.sharing ? "Sharing their screen" : p.status;
+    const s = p.sharing ? "Sharing their screen" : p.voice ? "In voice: " + p.voice : p.status;
     if (s) t.append(el("div", "m-sub", s));
     row.append(t);
     list.append(row);
@@ -465,12 +474,14 @@ async function openView(view) {
   if (S.view !== view) clearReply();
   S.view = view;
   $("app").classList.remove("drawer");
-  const isFriends = view === "friends";
-  $("chat-view").hidden = isFriends;
+  const isFriends = view === "friends", isVoice = view.startsWith("voice:");
+  $("chat-view").hidden = isFriends || isVoice;
   $("friends-view").hidden = !isFriends;
+  $("voice-view").hidden = !isVoice;
   renderHead();
   renderSidebar();
   if (isFriends) { renderFriends(); return; }
+  if (isVoice) { renderVoice(); return; }
 
   const c = chan(view);
   c.unread = 0;
@@ -491,7 +502,7 @@ for (const b of document.querySelectorAll(".nav-item")) b.onclick = () => openVi
 $("menu-btn").onclick = () => $("app").classList.add("drawer");
 $("scrim").onclick = () => $("app").classList.remove("drawer");
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && S.me && S.view !== "friends") { chan(S.view).unread = 0; renderSidebar(); }
+  if (!document.hidden && S.me && isChat(S.view)) { chan(S.view).unread = 0; renderSidebar(); }
 });
 
 function renderLock() {
@@ -675,7 +686,7 @@ function sendTyping(active) {
 $("composer").onsubmit = async (e) => {
   e.preventDefault();
   const content = input.value.trim();
-  if (!content || S.view === "friends" || S.me.banned) return;
+  if (!content || !isChat(S.view) || S.me.banned) return;
   const channel = S.view;
   const reply_to = S.replyTo?.id ?? null;
   input.value = "";
@@ -732,7 +743,7 @@ function renderTyping() {
   else if (names.length < 4) box.textContent = `${names.slice(0, -1).join(", ")} and ${names.at(-1)} are typing…`;
   else box.textContent = "Several people are typing…";
 }
-setInterval(() => { if (S.me && S.view !== "friends") renderTyping(); }, 2000);
+setInterval(() => { if (S.me && isChat(S.view)) renderTyping(); }, 2000);
 
 // ------------------------------------------------------------------ reactions
 function openEmoji(anchor, messageId, node) {
@@ -929,7 +940,7 @@ $("save-settings").onclick = async () => {
   renderMe();
   if (S.rt) S.rt.track(presencePayload());
   $("settings").close();
-  if (S.view !== "friends") renderMessages();
+  if (isChat(S.view)) renderMessages();
   toast("Saved.");
 };
 
@@ -956,6 +967,6 @@ setInterval(async () => {
   if (data && (data.banned !== S.me.banned || data.is_admin !== S.me.is_admin)) {
     S.me = data;
     renderMe();
-    if (S.view !== "friends") { renderLock(); renderMessages(); }
+    if (isChat(S.view)) { renderLock(); renderMessages(); }
   }
 }, 60000);
