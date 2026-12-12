@@ -1,0 +1,136 @@
+// Nexus Chat "files" function: hands out short-lived Backblaze B2 links.
+// Uploads and downloads go straight between the browser and B2. The B2 key
+// stays in this function's secrets: B2_KEY_ID, B2_APP_KEY, B2_BUCKET, B2_ENDPOINT.
+// Everyone gets checked against the same rules as the chat itself, using
+// their own Supabase sign-in.
+import { createClient } from "npm:@supabase/supabase-js@2";
+import { AwsV4Signer } from "npm:aws4fetch@1.0.20";
+import { createHash } from "node:crypto";
+
+const SITE = "https://nexus.raddwastaken.art";
+const MAX = 100 * 1024 * 1024; // biggest file allowed
+const BIG = 10 * 1024 * 1024; // over this goes in big/ (deleted after 2 days), the rest in small/ (7 days)
+
+const env = (k: string) => (Deno.env.get(k) ?? "").trim();
+const endpoint = env("B2_ENDPOINT").replace(/^https?:\/\//, "").replace(/\/+$/, "");
+const region = endpoint.split(".")[1] ?? "";
+const bucket = env("B2_BUCKET");
+const keys = { accessKeyId: env("B2_KEY_ID"), secretAccessKey: env("B2_APP_KEY"), service: "s3", region };
+const objectUrl = (path: string) => `https://${endpoint}/${bucket}/${path}`;
+
+const headers = {
+  "Access-Control-Allow-Origin": SITE,
+  "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Content-Type": "application/json",
+};
+const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers });
+const fail = (error: string, status = 400) => reply({ error }, status);
+
+// Links to a channel's files live under big/ or small/, then the channel with ":" as "~".
+const CHANNEL = /^(global|dm:[a-z0-9_.-]+:[a-z0-9_.-]+)$/;
+const PATH = /^(big|small)\/(global|dm~[a-z0-9_.-]+~[a-z0-9_.-]+)\/[0-9a-f-]{36}(\.[a-z0-9]{1,10})?$/;
+
+async function presign(method: string, path: string, seconds: number, query: Record<string, string> = {}, signHeaders: Record<string, string> = {}) {
+  const url = new URL(objectUrl(path));
+  url.searchParams.set("X-Amz-Expires", String(seconds));
+  for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v);
+  const s = new AwsV4Signer({ ...keys, method, url: url.toString(), headers: signHeaders, signQuery: true, allHeaders: true });
+  return (await s.sign()).url.toString();
+}
+
+async function b2(method: string, url: string, body?: string, extra: Record<string, string> = {}) {
+  const s = new AwsV4Signer({ ...keys, method, url, body, headers: extra });
+  const signed = await s.sign();
+  return fetch(signed.url, { method, headers: signed.headers, body });
+}
+
+// Let the website upload straight to the bucket. Done once each time the function starts.
+let corsReady = false;
+async function ensureCors() {
+  if (corsReady) return;
+  const xml = `<CORSConfiguration><CORSRule><AllowedOrigin>${SITE}</AllowedOrigin>` +
+    `<AllowedMethod>PUT</AllowedMethod><AllowedMethod>GET</AllowedMethod><AllowedMethod>HEAD</AllowedMethod>` +
+    `<AllowedHeader>*</AllowedHeader><ExposeHeader>ETag</ExposeHeader><MaxAgeSeconds>3600</MaxAgeSeconds></CORSRule></CORSConfiguration>`;
+  const extra = { "Content-Type": "application/xml", "Content-MD5": createHash("md5").update(xml).digest("base64") };
+  const r = await b2("PUT", `https://${endpoint}/${bucket}?cors`, xml, extra);
+  corsReady = true;
+  // A key without bucket settings access can't do this. Uploads then only work if
+  // the bucket already allows the site.
+  if (!r.ok) corsNote = `Backblaze wouldn't let this key allow uploads from the site (${r.status}).`;
+}
+let corsNote = "";
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers });
+  if (req.method !== "POST") return fail("Use POST.", 405);
+  if (!endpoint || !bucket || !keys.accessKeyId || !keys.secretAccessKey) return fail("The Backblaze secrets aren't set on this function yet.", 500);
+
+  const auth = req.headers.get("Authorization") ?? "";
+  const apikey = req.headers.get("apikey") || env("SUPABASE_ANON_KEY");
+  const sb = createClient(env("SUPABASE_URL"), apikey, { global: { headers: { Authorization: auth } }, auth: { persistSession: false } });
+  const { data: who } = await sb.auth.getUser(auth.replace(/^Bearer\s+/i, ""));
+  const me = who?.user;
+  if (!me) return fail("Sign in first.", 401);
+
+  let body: any;
+  try { body = await req.json(); } catch { return fail("Bad request."); }
+
+  try {
+    if (body.action === "upload") {
+      const channel = String(body.channel ?? "");
+      const size = Number(body.size);
+      const type = String(body.type || "application/octet-stream").slice(0, 100);
+      if (!CHANNEL.test(channel)) return fail("Unknown chat.");
+      if (!Number.isInteger(size) || size < 1) return fail("That file is empty.");
+      if (size > MAX) return fail("Files can be up to 100 MB.");
+      const [{ data: ok }, { data: banned }] = await Promise.all([
+        sb.rpc("can_use_channel", { ch: channel }),
+        sb.rpc("is_banned"),
+      ]);
+      if (!ok || banned) return fail("You can't post files in this chat.", 403);
+      await ensureCors();
+      const ext = (String(body.name ?? "").toLowerCase().match(/\.([a-z0-9]{1,10})$/) ?? [])[0] ?? "";
+      const path = `${size > BIG ? "big" : "small"}/${channel.replaceAll(":", "~")}/${crypto.randomUUID()}${ext}`;
+      // The size is part of the signature, so the upload has to match what was asked for.
+      const url = await presign("PUT", path, 900, {}, { "content-type": type, "content-length": String(size) });
+      return reply({ path, url, type, note: corsNote || undefined });
+    }
+
+    if (body.action === "read") {
+      const paths: string[] = (Array.isArray(body.paths) ? body.paths : []).filter((p: unknown) => typeof p === "string" && PATH.test(p)).slice(0, 100);
+      if (!paths.length) return reply({ urls: {} });
+      // Only files in messages this person can read, and not expired.
+      const { data, error } = await sb.from("messages").select("attachment").in("attachment->>path", paths);
+      if (error) return fail(error.message, 500);
+      const urls: Record<string, string> = {};
+      const now = Date.now();
+      for (const { attachment: a } of data ?? []) {
+        if (!a?.path || a.gone || Date.parse(a.expires_at) < now) continue;
+        const name = String(a.name || "file").replace(/["\\\r\n]/g, "_");
+        urls[a.path] = await presign("GET", a.path, 3600, {
+          "response-content-disposition": `${body.download ? "attachment" : "inline"}; filename="${name}"`,
+        });
+      }
+      return reply({ urls });
+    }
+
+    if (body.action === "delete") {
+      const path = String(body.path ?? "");
+      if (!PATH.test(path)) return fail("Unknown file.");
+      const { data: msg } = await sb.from("messages").select("author_id").eq("attachment->>path", path).maybeSingle();
+      if (!msg) return fail("Unknown file.", 404);
+      if (msg.author_id !== me.id) {
+        const { data: admin } = await sb.rpc("is_admin");
+        if (!admin) return fail("Only the sender can delete that file.", 403);
+      }
+      const r = await b2("DELETE", objectUrl(path));
+      if (!r.ok && r.status !== 404) return fail(`Backblaze couldn't delete it (${r.status}).`, 502);
+      return reply({ ok: true });
+    }
+
+    return fail("Unknown action.");
+  } catch (e) {
+    return fail(String((e as Error)?.message ?? e), 500);
+  }
+});
