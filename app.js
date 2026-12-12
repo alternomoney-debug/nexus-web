@@ -7,8 +7,8 @@ const sb = window.supabase.createClient(CFG.url, CFG.key, {
 });
 
 const GLOBAL = "global";
-// Views that show messages: #global and DMs (not Friends or a voice room).
-const isChat = (v) => v === GLOBAL || v.startsWith("dm:");
+// Views that show messages: #global, other text channels and DMs (not Friends or a voice room).
+const isChat = (v) => v === GLOBAL || v.startsWith("ch-") || v.startsWith("dm:");
 const PAGE = 60;
 const EMOJI = ["👍", "❤️", "😂", "😮", "😢", "🔥", "🎉", "👀", "💀", "🙏", "😭", "👎", "✅", "🤔", "😎", "🫡"];
 const COLORS = ["#a2d2ff", "#5b9be6", "#9cc4f2", "#b8f2c8", "#4fbf7f", "#ffe08a", "#ffb46b", "#ff8f8f", "#e86a6a", "#f5a8d4", "#c9a7ff", "#f1f3f5"];
@@ -38,6 +38,8 @@ const S = {
   online: new Map(),     // user id -> { username, color, status, sharing }
   colors: new Map(),     // user id -> color seen in messages
   typing: new Map(),     // channel -> Map(username -> expiry ms)
+  textChannels: [],      // rows of public.channels other than #global, in sidebar order
+  mod: new Map(),        // user id -> { banned, timeout_until, voice_muted } for people under an admin action
   view: GLOBAL,
   friendsTab: "online",
   replyTo: null,
@@ -122,6 +124,21 @@ function colorOf(id) {
   if (id === S.me.id) return S.me.color;
   return S.online.get(id)?.color || S.colors.get(id) || "#a2d2ff";
 }
+// A text channel's row, or null for #global, DMs and unknown keys.
+const textChannel = (key) => S.textChannels.find((c) => c.id === key) || null;
+// How a chat is named in headers and the message box: "#global", "#memes" or a friend's name.
+function chatName(key) {
+  if (key === GLOBAL) return "#global";
+  if (key.startsWith("ch-")) return "#" + (textChannel(key)?.name || "channel");
+  return friendByChannel(key)?.name || "";
+}
+// Admin actions on someone: a ban, a timeout that hasn't run out, or a voice mute.
+function modOf(id) {
+  if (S.me && id === S.me.id) return S.me;
+  return S.mod.get(id) || null;
+}
+const timedOut = (p) => !!(p && p.timeout_until && Date.parse(p.timeout_until) > Date.now());
+const blocked = (p) => !!(p && (p.banned || timedOut(p)));
 
 // ------------------------------------------------------------------ auth screen
 let registering = false;
@@ -239,6 +256,8 @@ async function start(uid) {
   renderMe();
   await loadFriends();
   await loadDmPreviews();
+  if (typeof loadChannels === "function") await loadChannels();
+  if (typeof loadModState === "function") await loadModState();
   connectRealtime();
   openView(GLOBAL);
 }
@@ -250,6 +269,8 @@ function stop() {
   S.me = null;
   S.friendships = [];
   S.channels.clear();
+  S.textChannels = [];
+  S.mod.clear();
   S.reactions.clear();
   S.online.clear();
   S.typing.clear();
@@ -320,7 +341,13 @@ function connectRealtime() {
   const ch = sb.channel("nexus", { config: { presence: { key: S.me.id }, broadcast: { self: false } } });
   ch.on("postgres_changes", { event: "*", schema: "public", table: "messages" }, onMessageChange)
     .on("postgres_changes", { event: "*", schema: "public", table: "reactions" }, onReactionChange)
-    .on("postgres_changes", { event: "*", schema: "public", table: "friendships" }, onFriendshipChange)
+    .on("postgres_changes", { event: "*", schema: "public", table: "friendships" }, onFriendshipChange);
+  // Text channels and admin actions, once their database update has been run.
+  if ("voice_muted" in S.me) {
+    ch.on("postgres_changes", { event: "*", schema: "public", table: "channels" }, (p) => onChannelChange(p))
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "profiles" }, (p) => onProfileChange(p));
+  }
+  ch
     .on("presence", { event: "sync" }, () => {
       S.online.clear();
       for (const metas of Object.values(ch.presenceState())) {
@@ -440,6 +467,7 @@ function renderSidebar() {
   const g = chan(GLOBAL).unread;
   $("badge-global").hidden = !g;
   $("badge-global").textContent = g > 99 ? "99+" : g;
+  if (typeof renderChannelList === "function") renderChannelList();
   const inc = incoming().length;
   $("badge-friends").hidden = !inc;
   $("badge-friends").textContent = inc;
@@ -475,6 +503,7 @@ function renderSidebar() {
 function renderHead() {
   const title = $("head-title"), sub = $("head-sub");
   if (S.view === GLOBAL) { title.textContent = "# global"; sub.textContent = "Everyone on Nexus"; }
+  else if (S.view.startsWith("ch-")) { title.textContent = "# " + (textChannel(S.view)?.name || "channel"); sub.textContent = textChannel(S.view)?.topic || ""; }
   else if (S.view === "friends") { title.textContent = "Friends"; sub.textContent = ""; }
   else if (S.view.startsWith("voice:")) { const r = S.view.slice(6); title.textContent = r; sub.textContent = voiceSub(r); }
   else {
@@ -522,8 +551,8 @@ async function openView(view) {
   const c = chan(view);
   c.unread = 0;
   renderSidebar();
+  $("input").placeholder = "Message " + chatName(view);
   renderLock();
-  $("input").placeholder = view === GLOBAL ? "Message #global" : `Message ${friendByChannel(view)?.name || ""}`;
   if (!c.loaded) {
     $("messages").replaceChildren(el("div", "older-note", "Loading messages"));
     await loadHistory(view);
@@ -541,11 +570,19 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden && S.me && isChat(S.view)) { chan(S.view).unread = 0; renderSidebar(); }
 });
 
+let unlockTimer = null;
 function renderLock() {
-  const banned = S.me.banned;
-  $("composer").classList.toggle("locked", banned);
-  $("input").disabled = banned;
+  const banned = S.me.banned, out = !banned && timedOut(S.me);
+  const locked = banned || out;
+  const wasLocked = $("input").disabled;
+  $("composer").classList.toggle("locked", locked);
+  $("input").disabled = locked;
   if (banned) $("input").placeholder = "You're banned from posting.";
+  else if (out) $("input").placeholder = "You're timed out until " + fmtStamp(S.me.timeout_until) + ".";
+  else if (wasLocked && isChat(S.view)) $("input").placeholder = "Message " + chatName(S.view);
+  clearTimeout(unlockTimer);
+  // Unlock on its own when the timeout runs out (long timeouts get checked again later).
+  if (out) unlockTimer = setTimeout(() => { if (S.me && isChat(S.view)) renderLock(); }, Math.min(Date.parse(S.me.timeout_until) - Date.now() + 500, 6 * 3600 * 1000));
 }
 
 // ------------------------------------------------------------------ messages
@@ -557,7 +594,7 @@ function renderMessages(toBottom = false) {
 
   const frag = document.createDocumentFragment();
   if (c.complete) {
-    const intro = el("div", "older-note", S.view === GLOBAL ? "This is the start of #global." : "This is the start of your messages.");
+    const intro = el("div", "older-note", S.view.startsWith("dm:") ? "This is the start of your messages." : `This is the start of ${chatName(S.view)}.`);
     frag.append(intro);
   } else {
     const more = el("div", "older-note");
@@ -572,7 +609,7 @@ function renderMessages(toBottom = false) {
   for (const m of c.messages) {
     const day = fmtDay(m.created_at);
     if (!prev || fmtDay(prev.created_at) !== day) frag.append(el("div", "day", day));
-    const grouped = prev && prev.author_id === m.author_id && !m.reply_to
+    const grouped = prev && prev.author_id === m.author_id && prev.author_name === m.author_name && !m.reply_to
       && fmtDay(prev.created_at) === day
       && new Date(m.created_at) - new Date(prev.created_at) < 7 * 60 * 1000;
     frag.append(messageNode(m, !grouped, mention));
@@ -650,7 +687,7 @@ function messageNode(m, first, mention) {
     n.append(row);
   }
 
-  if (!S.me.banned) {
+  if (!blocked(S.me)) {
     const tools = el("div", "msg-tools");
     const add = (label, fn, cls) => { const b = el("button", cls || null, label); b.onclick = (e) => { e.stopPropagation(); fn(e); }; tools.append(b); };
     add("React", (e) => openEmoji(e.currentTarget, m.id, n));
@@ -726,7 +763,7 @@ $("composer").onsubmit = async (e) => {
   e.preventDefault();
   const content = input.value.trim();
   const files = typeof pendingFiles === "function" && !F.busy ? pendingFiles() : [];
-  if ((!content && !files.length) || !isChat(S.view) || S.me.banned) return;
+  if ((!content && !files.length) || !isChat(S.view) || blocked(S.me)) return;
   const channel = S.view;
   const reply_to = S.replyTo?.id ?? null;
   input.value = "";
@@ -956,6 +993,7 @@ function openSettings() {
   $("set-color").value = S.me.color;
   renderSwatches();
   if (typeof renderAvatarField === "function") renderAvatarField();
+  if (typeof renderAdminTools === "function") renderAdminTools();
   $("settings").showModal();
 }
 function renderSwatches() {
@@ -1007,7 +1045,7 @@ $("unban-btn").onclick = () => setBan(false);
 setInterval(async () => {
   if (!S.me) return;
   const { data } = await sb.from("profiles").select("*").eq("id", S.me.id).maybeSingle();
-  if (data && (data.banned !== S.me.banned || data.is_admin !== S.me.is_admin)) {
+  if (data && (data.banned !== S.me.banned || data.is_admin !== S.me.is_admin || data.timeout_until !== S.me.timeout_until)) {
     S.me = data;
     renderMe();
     if (isChat(S.view)) { renderLock(); renderMessages(); }

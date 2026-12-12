@@ -28,8 +28,8 @@ const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body)
 const fail = (error: string, status = 400) => reply({ error }, status);
 
 // Links to a channel's files live under big/ or small/, then the channel with ":" as "~".
-const CHANNEL = /^(global|dm:[a-z0-9_.-]+:[a-z0-9_.-]+)$/;
-const PATH = /^(big|small)\/(global|dm~[a-z0-9_.-]+~[a-z0-9_.-]+)\/[0-9a-f-]{36}(\.[a-z0-9]{1,10})?$/;
+const CHANNEL = /^(global|ch-[0-9a-f]{12}|dm:[a-z0-9_.-]+:[a-z0-9_.-]+)$/;
+const PATH = /^(big|small)\/(global|ch-[0-9a-f]{12}|dm~[a-z0-9_.-]+~[a-z0-9_.-]+)\/[0-9a-f-]{36}(\.[a-z0-9]{1,10})?$/;
 // Profile pictures live under avatars/<user id>/ and are kept until replaced.
 const AVATAR = /^avatars\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.(webp|png|jpg)$/;
 const AVATAR_TYPES: Record<string, string> = { "image/webp": "webp", "image/png": "png", "image/jpeg": "jpg" };
@@ -206,6 +206,19 @@ Deno.serve(async (req) => {
       if (!AVATAR.test(path) || !path.startsWith(`avatars/${me.id}/`)) return fail("That isn't one of your pictures.", 403);
       const { data: prof } = await sb.from("profiles").select("avatar").eq("id", me.id).maybeSingle();
       if (prof?.avatar === path) return fail("That's your current picture.");
+      const r = await b2("DELETE", objectUrl(path));
+      if (!r.ok && r.status !== 404) return fail(`Backblaze couldn't delete it (${r.status}).`, 502);
+      return reply({ ok: true });
+    }
+
+    // After an admin deletes an account, its old profile picture goes too.
+    if (body.action === "avatar-purge") {
+      const path = String(body.path ?? "");
+      if (!AVATAR.test(path)) return fail("Unknown picture.");
+      const { data: admin } = await sb.rpc("is_admin");
+      if (!admin) return fail("Only admins can do that.", 403);
+      const { data: owner } = await sb.from("profiles").select("id").eq("id", path.split("/")[1]).maybeSingle();
+      if (owner) return fail("That account still exists.");
       const r = await b2("DELETE", objectUrl(path));
       if (!r.ok && r.status !== 404) return fail(`Backblaze couldn't delete it (${r.status}).`, 502);
       return reply({ ok: true });

@@ -475,3 +475,32 @@ img.att-media { cursor: zoom-in; }
 .avatar-field { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .avatar-preview .avatar { width: 64px; height: 64px; font-size: 26px; }
 .vc-sub.bad { color: var(--danger); }
+
+/* text channels */
+.chan-list { display: grid; gap: 2px; }
+.chan-item .chan-name, .chan-add .chan-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.chan-item.unread .chan-name { color: var(--ink); font-weight: 700; }
+.chan-edit {
+  margin-left: auto; display: none; place-items: center; width: 24px; height: 24px; border-radius: 6px;
+  color: var(--faint); flex: none;
+}
+.chan-item .badge + .chan-edit { margin-left: 4px; }
+.chan-item:hover .chan-edit, .chan-item.active .chan-edit { display: grid; }
+.chan-edit:hover { color: var(--ink); background: var(--bg); }
+@media (pointer: coarse) { .chan-item .chan-edit { display: grid; } }
+.chan-add { color: var(--faint); font-size: 14px; }
+.chan-input { display: flex; align-items: center; gap: 4px; }
+.chan-input input { flex: 1; }
+.form-error { color: var(--danger); margin: 0; min-height: 1.2em; font-size: 13px; }
+.form-error:empty { display: none; }
+.modal-text { margin: 0; color: var(--muted); line-height: 1.5; }
+.choice { display: flex; align-items: center; gap: 8px; color: var(--ink); font-weight: 400; font-size: 14px; }
+.choice input { width: auto; padding: 0; }
+
+/* admin tools */
+.admin .row.wrap { flex-wrap: wrap; }
+.admin select {
+  font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line);
+  border-radius: 10px; padding: 8px 10px;
+}
+.admin .btn:disabled { opacity: .45; }

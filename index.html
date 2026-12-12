@@ -47,6 +47,7 @@
     </div>
     <nav class="side-nav">
       <button class="nav-item" data-view="global"><span class="hash">#</span> global<span class="badge" id="badge-global" hidden></span></button>
+      <div class="chan-list" id="chan-list"></div>
       <button class="nav-item" data-view="friends"><span class="nav-ico" aria-hidden="true">&#9787;</span> Friends<span class="badge" id="badge-friends" hidden></span></button>
     </nav>
     <div class="side-label">Voice</div>
@@ -160,12 +161,77 @@
         <button class="btn" type="button" id="ban-btn">Ban</button>
         <button class="btn" type="button" id="unban-btn">Unban</button>
       </div>
+      <div class="row wrap">
+        <button class="btn" type="button" id="kick-btn">Kick from voice</button>
+        <button class="btn" type="button" id="vmute-btn">Mute in voice</button>
+        <button class="btn" type="button" id="vunmute-btn">Unmute</button>
+      </div>
+      <div class="row">
+        <select id="timeout-len" aria-label="Timeout length">
+          <option value="60">60 seconds</option>
+          <option value="300">5 minutes</option>
+          <option value="600" selected>10 minutes</option>
+          <option value="3600">1 hour</option>
+          <option value="86400">1 day</option>
+          <option value="604800">1 week</option>
+        </select>
+        <button class="btn" type="button" id="timeout-btn">Time out</button>
+        <button class="btn" type="button" id="untimeout-btn">End timeout</button>
+      </div>
+      <div class="row">
+        <button class="btn danger-text" type="button" id="deluser-btn">Delete account</button>
+      </div>
     </div>
     <div class="modal-foot">
       <button class="btn danger-text" type="button" id="sign-out">Sign out</button>
       <span class="grow"></span>
       <button class="btn" value="cancel" type="submit">Close</button>
       <button class="btn primary" type="button" id="save-settings">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Make or edit a text channel (admins) -->
+<dialog class="modal" id="channel-dialog">
+  <form method="dialog" class="modal-body" id="chan-form">
+    <h2 id="chan-title">New text channel</h2>
+    <label>Name
+      <div class="chan-input"><span class="hash">#</span><input id="chan-name" maxlength="24" placeholder="memes" spellcheck="false" autocapitalize="off" autocomplete="off"></div>
+    </label>
+    <label>Topic
+      <input id="chan-topic" maxlength="120" placeholder="What it's for (optional)">
+    </label>
+    <div class="field" id="chan-order">
+      <span>Order in the sidebar</span>
+      <div class="row">
+        <button class="btn" type="button" id="chan-up">Move up</button>
+        <button class="btn" type="button" id="chan-down">Move down</button>
+      </div>
+    </div>
+    <p class="form-error" id="chan-error"></p>
+    <div class="modal-foot">
+      <button class="btn danger-text" type="button" id="chan-delete">Delete channel</button>
+      <span class="grow"></span>
+      <button class="btn" value="cancel" type="submit" id="chan-cancel" formnovalidate>Cancel</button>
+      <button class="btn primary" type="button" id="chan-save">Make channel</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Delete an account (admins) -->
+<dialog class="modal" id="deluser-dialog">
+  <form method="dialog" class="modal-body">
+    <h2>Delete account</h2>
+    <p class="modal-text" id="deluser-text"></p>
+    <div class="field">
+      <span>Their messages</span>
+      <label class="choice"><input type="radio" name="deluser-msgs" id="deluser-keep" checked> Keep them, under their old name</label>
+      <label class="choice"><input type="radio" name="deluser-msgs" id="deluser-drop"> Delete them too</label>
+    </div>
+    <div class="modal-foot">
+      <span class="grow"></span>
+      <button class="btn" value="cancel" type="submit">Cancel</button>
+      <button class="btn danger" type="button" id="deluser-confirm">Delete</button>
     </div>
   </form>
 </dialog>
@@ -181,5 +247,7 @@
 <script src="voice.js"></script>
 <script src="files.js"></script>
 <script src="avatars.js"></script>
+<script src="channels.js"></script>
+<script src="admin.js"></script>
 </body>
 </html>

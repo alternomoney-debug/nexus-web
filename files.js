@@ -30,7 +30,7 @@ async function fnError(error, data) {
 
 // ---------------------------------------------------------------- picking files
 function addFiles(list) {
-  if (!isChat(S.view) || S.me.banned || F.busy) return;
+  if (!isChat(S.view) || blocked(S.me) || F.busy) return;
   for (const file of list) {
     if (!file.size) { toast(`${file.name} is empty.`, true); continue; }
     if (file.size > FILE_MAX) { toast(`${file.name} is over 100 MB, the most one file can be.`, true); continue; }

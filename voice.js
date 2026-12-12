@@ -87,6 +87,8 @@ async function joinVoice(room) {
   if (V.joining || !S.me) return;
   if (V.room === room) return;
   if (S.me.banned) return toast("Banned accounts can't use voice.", true);
+  if (timedOut(S.me)) return toast("You're timed out until " + fmtStamp(S.me.timeout_until) + ", so voice has to wait.", true);
+  if (S.me.voice_muted) V.muted = true;
   V.joining = true;
   try {
     if (V.room) await leaveVoice();
@@ -150,6 +152,8 @@ function syncRoom() {
     const p = now.get(c.peer);
     if (!p) closePc(k);
   }
+  // Nobody connects to someone who is banned or timed out.
+  for (const [k, c] of [...V.pcs]) if (blocked(modOf(c.peer))) closePc(k);
   for (const [id, p] of now) {
     const before = V.peerSid.get(id);
     if (before && p.sid && before !== p.sid) {
@@ -166,7 +170,7 @@ function syncRoom() {
   }
   // One audio connection per pair; the smaller user id starts it.
   for (const id of now.keys()) {
-    if (id !== S.me.id && S.me.id < id && !V.pcs.has("audio:" + id)) startAudio(id);
+    if (id !== S.me.id && S.me.id < id && !V.pcs.has("audio:" + id) && !blocked(modOf(id))) startAudio(id);
   }
   renderVoice();
 }
@@ -284,6 +288,7 @@ async function onSignal(m) {
   if (!m || m.to !== S.me.id || !V.room) return;
   if (m.toSid && m.toSid !== V.sid) return;
   const peer = m.from;
+  if (blocked(modOf(peer))) return;
   // Messages are labelled from the sender's side; flip the screen ones.
   const kind = m.kind === "screen-out" ? "screen-in" : m.kind === "screen-in" ? "screen-out" : "audio";
   const key = kind + ":" + peer;
@@ -335,6 +340,7 @@ function onTrack(c, e) {
       V.audioEls.set(c.peer, a);
     }
     a.srcObject = s;
+    a.muted = !!modOf(c.peer)?.voice_muted;
     a.play?.()?.catch?.(() => {});
     meter(c.peer, s);
   } else if (c.kind === "screen-in") {
@@ -345,10 +351,41 @@ function onTrack(c, e) {
   }
 }
 
+// ------------------------------------------------------------------ admin actions
+// Someone else got banned, timed out or muted: drop or quiet them here too.
+function voiceModChanged(id) {
+  const p = modOf(id);
+  if (blocked(p)) for (const [k, c] of [...V.pcs]) if (c.peer === id) closePc(k);
+  const a = V.audioEls.get(id);
+  if (a) a.muted = !!p?.voice_muted;
+  if (V.room && !blocked(p) && V.members.has(id)) syncRoom();
+  else renderVoice();
+}
+// An admin acted on me.
+function voiceModSelf(before) {
+  if (!V.room) return;
+  if (blocked(S.me)) {
+    leaveVoice();
+    return toast(S.me.banned ? "You were banned, so you left voice." : "You're timed out, so you left voice.", true);
+  }
+  if (S.me.voice_kick && S.me.voice_kick !== before.voice_kick) {
+    leaveVoice();
+    return toast("An admin removed you from voice.", true);
+  }
+  if (S.me.voice_muted && !before.voice_muted) {
+    if (!V.muted) { V.muted = true; if (V.mic) for (const t of V.mic.getAudioTracks()) t.enabled = false; retrack(); }
+    toast("An admin muted you in voice.", true);
+  } else if (!S.me.voice_muted && before.voice_muted) {
+    toast("An admin unmuted you. You can turn your mic back on.");
+  }
+  renderVoice();
+}
+
 // ------------------------------------------------------------------ actions
 function toggleMute() {
   if (!V.room) return;
   if (!V.mic) return toast("Your mic is blocked. Allow it for this site, then rejoin.", true);
+  if (V.muted && S.me.voice_muted) return toast("An admin muted you in voice.", true);
   V.muted = !V.muted;
   for (const t of V.mic.getAudioTracks()) t.enabled = !V.muted;
   retrack();
@@ -474,7 +511,8 @@ function renderVoice() {
 
 function tags(p) {
   const f = document.createDocumentFragment();
-  if (p.muted) { const m = el("span", "v-muted"); m.title = "Muted"; m.append(icon("micOff", 14)); f.append(m); }
+  const byAdmin = !!modOf(p.user_id)?.voice_muted;
+  if (p.muted || byAdmin) { const m = el("span", "v-muted"); m.title = byAdmin ? "Muted by an admin" : "Muted"; m.append(icon("micOff", 14)); f.append(m); }
   if (p.live) f.append(el("span", "live-tag", "LIVE"));
   return f;
 }
