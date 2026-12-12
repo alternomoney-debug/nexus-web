@@ -65,6 +65,43 @@ async function ensureCors() {
 }
 let corsNote = "";
 
+// Relay (TURN) servers for voice when people can't reach each other directly.
+// Metered: secrets METERED_APP (the part before .metered.live) and METERED_KEY.
+// Cloudflare instead: secrets CF_TURN_KEY_ID and CF_TURN_TOKEN.
+let relayCache: { at: number; value: { iceServers: unknown[]; ttl: number } } | null = null;
+async function relayServers() {
+  if (relayCache && Date.now() - relayCache.at < 30 * 60 * 1000) return relayCache.value;
+  let iceServers: any[] = [];
+  let ttl = 3600;
+  const cfId = env("CF_TURN_KEY_ID"), cfToken = env("CF_TURN_TOKEN");
+  const mApp = env("METERED_APP").replace(/^https?:\/\//, "").replace(/\.metered\.live.*$/, ""), mKey = env("METERED_KEY");
+  if (cfId && cfToken) {
+    ttl = 86400;
+    const r = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(cfId)}/credentials/generate-ice-servers`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${cfToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ ttl }),
+    });
+    if (r.ok) {
+      const j = await r.json();
+      iceServers = Array.isArray(j.iceServers) ? j.iceServers : j.iceServers ? [j.iceServers] : [];
+    }
+  } else if (mApp && mKey) {
+    const r = await fetch(`https://${encodeURIComponent(mApp)}.metered.live/api/v1/turn/credentials?apiKey=${encodeURIComponent(mKey)}`);
+    if (r.ok) {
+      const j = await r.json();
+      iceServers = Array.isArray(j) ? j : Array.isArray(j.iceServers) ? j.iceServers : [];
+    }
+  }
+  // Keep only relay entries, and skip port 53, which some browsers stall on.
+  iceServers = iceServers
+    .map((x) => ({ ...x, urls: (Array.isArray(x.urls) ? x.urls : [x.urls]).filter((u: string) => typeof u === "string" && /^turns?:/.test(u) && !/:53(\?|$)/.test(u)) }))
+    .filter((x) => x.urls.length && x.username && x.credential);
+  const value = { iceServers, ttl };
+  if (iceServers.length) relayCache = { at: Date.now(), value };
+  return value;
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers });
   if (req.method !== "POST") return fail("Use POST.", 405);
@@ -131,6 +168,10 @@ Deno.serve(async (req) => {
       const r = await b2("DELETE", objectUrl(path));
       if (!r.ok && r.status !== 404) return fail(`Backblaze couldn't delete it (${r.status}).`, 502);
       return reply({ ok: true });
+    }
+
+    if (body.action === "ice") {
+      return reply(await relayServers());
     }
 
     if (body.action === "avatar-upload") {

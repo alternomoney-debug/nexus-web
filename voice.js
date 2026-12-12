@@ -1,10 +1,29 @@
-// Nexus Chat voice rooms and Go Live. Peer to peer with no relay server:
-// everyone in a room connects straight to everyone else for voice, and a shared
-// screen is only sent to the people who click Watch on it.
+// Nexus Chat voice rooms and Go Live. Peer to peer: everyone in a room connects
+// to everyone else for voice, and a shared screen is only sent to the people who
+// click Watch on it. When two people can't reach each other directly (some
+// internet providers block it), the connection goes through a relay (TURN)
+// server whose login comes from the "files" function.
 "use strict";
 
 const VOICE_ROOMS = (CFG.voiceRooms && CFG.voiceRooms.length) ? CFG.voiceRooms : ["Lounge", "Gaming"];
-const ICE = { iceServers: [{ urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302", "stun:stun.cloudflare.com:3478"] }] };
+const STUN = [{ urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302", "stun:stun.cloudflare.com:3478"] }];
+let ICE = { iceServers: STUN };
+let iceUntil = 0;             // when the relay login runs out
+const STUCK_MS = 20000;       // after this long without connecting, say so
+const WATCHDOG_MS = 15000;    // the caller starts over if nothing connects in this long
+
+// Relay servers come from the function, so their login never sits in the site's code.
+async function loadIce() {
+  if (Date.now() < iceUntil) return;
+  try {
+    const call = sb.functions.invoke("files", { body: { action: "ice" } });
+    const { data } = await Promise.race([call, new Promise((r) => setTimeout(() => r({}), 5000))]);
+    if (Array.isArray(data?.iceServers) && data.iceServers.length) {
+      ICE = { iceServers: [...STUN, ...data.iceServers] };
+      iceUntil = Date.now() + Math.max(60, Math.min(Number(data.ttl) || 3600, 86400) - 300) * 1000;
+    } else iceUntil = Date.now() + 60000;
+  } catch { iceUntil = Date.now() + 60000; }
+}
 const PHONE = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 const CAN_SHARE = !PHONE && !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
 const SCREEN_BITRATE = 2500000;
@@ -29,6 +48,7 @@ const V = {
   meters: new Map(),   // "me" or user id -> analyser
   spoke: new Map(),    // user id -> last time they made sound
   joining: false,
+  tries: new Map(),    // user id -> when we first tried to connect (cleared once connected)
 };
 
 const rid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2));
@@ -82,6 +102,7 @@ async function joinVoice(room) {
       V.mic = null;
       toast("Your mic is blocked, so you joined listening only. Allow the mic for this site to talk.", true);
     }
+    await loadIce();
     V.room = room;
     V.sid = rid();
     V.members = new Map();
@@ -110,7 +131,7 @@ async function leaveVoice() {
   for (const k of [...V.pcs.keys()]) closePc(k);
   const ch = V.ch;
   V.ch = null; V.room = null; V.subscribed = false;
-  V.members = new Map(); V.peerSid = new Map(); V.early.clear(); V.spoke.clear();
+  V.members = new Map(); V.peerSid = new Map(); V.early.clear(); V.spoke.clear(); V.tries.clear();
   if (V.mic) { for (const t of V.mic.getTracks()) t.stop(); V.mic = null; }
   unmeter("me");
   retrack();
@@ -137,6 +158,7 @@ function syncRoom() {
     if (p.sid) V.peerSid.set(id, p.sid);
   }
   for (const id of [...V.peerSid.keys()]) if (!now.has(id)) V.peerSid.delete(id);
+  for (const id of [...V.tries.keys()]) if (!now.has(id)) V.tries.delete(id);
   for (const id of [...V.watching]) {
     const p = now.get(id);
     if (!p || !p.live) stopWatching(id, true);
@@ -159,17 +181,31 @@ function newPc(kind, peer, id) {
   const key = kind + ":" + peer;
   closePc(key);
   const pc = new RTCPeerConnection(ICE);
-  const c = { pc, id: id || rid(), kind, peer, queue: [], timer: null };
+  const c = { pc, id: id || rid(), kind, peer, queue: [], timer: null, out: [], outTimer: null, watchdog: null };
   V.pcs.set(key, c);
+  if (kind === "audio" && !V.tries.has(peer)) {
+    V.tries.set(peer, Date.now());
+    setTimeout(renderVoice, STUCK_MS + 100);
+  }
   const early = V.early.get(c.id);
   if (early) { c.queue.push(...early); V.early.delete(c.id); }
+  // Candidates go out in small batches instead of one message each.
+  const sendOut = () => {
+    clearTimeout(c.outTimer); c.outTimer = null;
+    if (!c.out.length || V.pcs.get(key) !== c) return;
+    signal(peer, { kind, pcid: c.id, type: "ice", cands: c.out.splice(0) });
+  };
   pc.onicecandidate = (e) => {
-    if (e.candidate && V.pcs.get(key) === c) signal(peer, { kind, pcid: c.id, type: "ice", cand: e.candidate.toJSON ? e.candidate.toJSON() : e.candidate });
+    if (V.pcs.get(key) !== c) return;
+    if (!e.candidate) return sendOut();
+    c.out.push(e.candidate.toJSON ? e.candidate.toJSON() : e.candidate);
+    if (!c.outTimer) c.outTimer = setTimeout(sendOut, 250);
   };
   pc.onconnectionstatechange = () => {
     if (V.pcs.get(key) !== c) return;
     const st = pc.connectionState;
     clearTimeout(c.timer);
+    if (st === "connected") { clearTimeout(c.watchdog); if (kind === "audio") V.tries.delete(peer); }
     if (st === "failed") retry(c);
     else if (st === "disconnected") c.timer = setTimeout(() => { if (V.pcs.get(key) === c && pc.connectionState !== "connected") retry(c); }, 6000);
     renderVoice();
@@ -182,7 +218,7 @@ function closePc(key) {
   const c = V.pcs.get(key);
   if (!c) return;
   V.pcs.delete(key);
-  clearTimeout(c.timer);
+  clearTimeout(c.timer); clearTimeout(c.outTimer); clearTimeout(c.watchdog);
   try { c.pc.close(); } catch {}
   if (c.kind === "audio") {
     const a = V.audioEls.get(c.peer);
@@ -207,6 +243,11 @@ function retry(c) {
 }
 
 async function sendOffer(c) {
+  // If an offer or answer gets lost, nothing would ever happen, so the caller starts over.
+  clearTimeout(c.watchdog);
+  if (c.kind === "audio") c.watchdog = setTimeout(() => {
+    if (V.pcs.get(c.kind + ":" + c.peer) === c && c.pc.connectionState !== "connected") retry(c);
+  }, WATCHDOG_MS);
   const o = await c.pc.createOffer();
   await c.pc.setLocalDescription(o);
   signal(c.peer, { kind: c.kind, pcid: c.id, type: "offer", sdp: c.pc.localDescription.sdp });
@@ -266,11 +307,12 @@ async function onSignal(m) {
         await flush(c);
       }
     } else if (m.type === "ice") {
+      const cands = Array.isArray(m.cands) ? m.cands : m.cand ? [m.cand] : [];
       if (!c || c.id !== m.pcid) {
         if (!V.early.has(m.pcid)) V.early.set(m.pcid, []);
-        V.early.get(m.pcid).push(m.cand);
-      } else if (c.pc.remoteDescription) await c.pc.addIceCandidate(m.cand).catch(() => {});
-      else c.queue.push(m.cand);
+        V.early.get(m.pcid).push(...cands);
+      } else if (c.pc.remoteDescription) { for (const x of cands) await c.pc.addIceCandidate(x).catch(() => {}); }
+      else c.queue.push(...cands);
     } else if (m.type === "watch") {
       if (V.screen) startScreenTo(peer); else signal(peer, { kind: "screen-out", type: "nolive" });
     } else if (m.type === "unwatch") {
@@ -538,7 +580,11 @@ function renderVoiceView() {
     card.append(name);
     if (here && !me) {
       const peerState = V.pcs.get("audio:" + p.user_id)?.pc.connectionState;
-      if (peerState && peerState !== "connected") card.append(el("div", "vc-sub", peerState === "failed" ? "Can't connect" : "Connecting"));
+      const since = V.tries.get(p.user_id);
+      const stuck = since && Date.now() - since > STUCK_MS;
+      if (peerState !== "connected" && (peerState || since)) {
+        card.append(el("div", "vc-sub" + (stuck ? " bad" : ""), stuck ? "Couldn't connect, still trying" : "Connecting"));
+      }
     }
     if (here && !me && p.live) {
       const w = V.watching.has(p.user_id);

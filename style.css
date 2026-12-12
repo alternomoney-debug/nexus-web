@@ -474,3 +474,4 @@ img.att-media { cursor: zoom-in; }
 .avatar img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; display: block; pointer-events: none; }
 .avatar-field { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .avatar-preview .avatar { width: 64px; height: 64px; font-size: 26px; }
+.vc-sub.bad { color: var(--danger); }
