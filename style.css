@@ -26,6 +26,15 @@ body {
   overflow: hidden;
 }
 [hidden] { display: none !important; }
+
+/* Dark scrollbars everywhere, so the browser doesn't draw its white default. */
+html { color-scheme: dark; }
+* { scrollbar-width: thin; scrollbar-color: var(--faint) transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--faint); border-radius: 10px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background-color: var(--muted); }
+::-webkit-scrollbar-button { display: none; }
 button { font: inherit; color: inherit; cursor: pointer; }
 input, textarea { font: inherit; color: var(--ink); }
 a { color: var(--accent-soft); }
