@@ -476,6 +476,20 @@ img.att-media { cursor: zoom-in; }
 .avatar-preview .avatar { width: 64px; height: 64px; font-size: 26px; }
 .vc-sub.bad { color: var(--danger); }
 
+/* crop a profile picture */
+.crop-stage {
+  position: relative; width: min(320px, 100%); aspect-ratio: 1; margin: 0 auto; overflow: hidden;
+  border-radius: 12px; background: var(--bg); touch-action: none; cursor: grab; user-select: none; outline: none;
+}
+.crop-stage:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+.crop-stage.grabbing { cursor: grabbing; }
+.crop-stage img { position: absolute; left: 0; top: 0; max-width: none; transform-origin: 0 0; pointer-events: none; -webkit-user-drag: none; }
+.crop-ring {
+  position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
+  box-shadow: 0 0 0 999px rgba(0, 0, 0, .55); outline: 2px solid rgba(255, 255, 255, .85); outline-offset: -2px;
+}
+.crop-zoom input { padding: 0; border: 0; background: none; accent-color: var(--accent); }
+
 /* text channels */
 .chan-list { display: grid; gap: 2px; }
 .chan-item .chan-name, .chan-add .chan-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }

@@ -1,7 +1,7 @@
 // Nexus Chat profile pictures. The picture is stored on Backblaze under avatars/<user id>/
 // through the "files" function; profiles.avatar says which one is current.
 // Anyone without a picture (or whose picture can't load) keeps the letter circle.
-const AV_SIZE = 256;          // pictures are cropped square and shrunk to this
+const AV_SIZE = 256;          // the cropped square is shrunk to this
 const AV_MAX = 1024 * 1024;   // what the function accepts after shrinking
 const AV_STORE = "nexus-avatar-urls";
 
@@ -127,33 +127,191 @@ function noteAvatar(uid, path) {
 }
 
 // ------------------------------------------------------------------ changing your own picture
-function squarePicture(file) {
+// Draw the chosen square of the picture and shrink it to AV_SIZE.
+function encodeSquare(img, sx, sy, side) {
+  return new Promise((resolve, reject) => {
+    const out = Math.max(1, Math.min(AV_SIZE, Math.round(side)));
+    const c = document.createElement("canvas");
+    c.width = c.height = out;
+    const g = c.getContext("2d");
+    g.imageSmoothingQuality = "high";
+    g.drawImage(img, sx, sy, side, side, 0, 0, out, out);
+    const tryType = (types) => {
+      const type = types.shift();
+      c.toBlob((b) => {
+        if (b && b.type === type && b.size <= AV_MAX) return resolve(b);
+        if (types.length) return tryType(types);
+        reject(new Error("That picture couldn't be shrunk enough."));
+      }, type, 0.9);
+    };
+    tryType(["image/webp", "image/png", "image/jpeg"]);
+  });
+}
+
+function openPicture(file) {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
-      URL.revokeObjectURL(url);
-      const side = Math.min(img.naturalWidth, img.naturalHeight);
-      if (!side) return reject(new Error("That picture couldn't be read."));
-      const out = Math.min(AV_SIZE, side);
-      const c = document.createElement("canvas");
-      c.width = c.height = out;
-      const g = c.getContext("2d");
-      g.imageSmoothingQuality = "high";
-      g.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, out, out);
-      const tryType = (types) => {
-        const type = types.shift();
-        c.toBlob((b) => {
-          if (b && b.type === type && b.size <= AV_MAX) return resolve(b);
-          if (types.length) return tryType(types);
-          reject(new Error("That picture couldn't be shrunk enough."));
-        }, type, 0.9);
-      };
-      tryType(["image/webp", "image/png", "image/jpeg"]);
+      if (!img.naturalWidth || !img.naturalHeight) { URL.revokeObjectURL(url); return reject(new Error("That picture couldn't be read.")); }
+      resolve({ img, url });
     };
     img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("That file isn't a picture this browser can open.")); };
     img.src = url;
   });
+}
+
+// Crop box: cx, cy is the picture point in the middle of the box (in picture pixels),
+// zoom 1 means the short side just fills the box.
+const CROP = { img: null, url: "", w: 0, h: 0, cx: 0, cy: 0, zoom: 1, pts: new Map(), pinch: null, saving: false };
+const CROP_MAX_ZOOM = 6;
+
+function cropBox() { return $("crop-stage").getBoundingClientRect().width || 1; }
+function cropScale() { return (cropBox() / Math.min(CROP.w, CROP.h)) * CROP.zoom; }
+function cropClamp() {
+  CROP.zoom = Math.min(CROP_MAX_ZOOM, Math.max(1, CROP.zoom));
+  const half = Math.min(CROP.w, CROP.h) / (2 * CROP.zoom);
+  CROP.cx = Math.min(CROP.w - half, Math.max(half, CROP.cx));
+  CROP.cy = Math.min(CROP.h - half, Math.max(half, CROP.cy));
+}
+function cropDraw() {
+  if (!CROP.img) return;
+  cropClamp();
+  const d = cropBox(), k = cropScale();
+  const el = $("crop-img");
+  el.style.width = CROP.w + "px";
+  el.style.height = CROP.h + "px";
+  el.style.transform = `translate(${d / 2 - CROP.cx * k}px, ${d / 2 - CROP.cy * k}px) scale(${k})`;
+  $("crop-zoom").value = String(CROP.zoom);
+}
+// Zoom to a new level while keeping the picture point under (px, py) in place.
+function cropZoomAt(zoom, px, py) {
+  const d = cropBox(), k = cropScale();
+  const sx = CROP.cx + (px - d / 2) / k, sy = CROP.cy + (py - d / 2) / k;
+  CROP.zoom = Math.min(CROP_MAX_ZOOM, Math.max(1, zoom));
+  const k2 = cropScale();
+  CROP.cx = sx - (px - d / 2) / k2;
+  CROP.cy = sy - (py - d / 2) / k2;
+  cropDraw();
+}
+function cropLocal(e) {
+  const r = $("crop-stage").getBoundingClientRect();
+  return { x: e.clientX - r.left, y: e.clientY - r.top };
+}
+function cropPinchState() {
+  const [a, b] = [...CROP.pts.values()];
+  return { dist: Math.hypot(a.x - b.x, a.y - b.y) || 1, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+}
+
+async function startCrop(file) {
+  if (!file) return;
+  if (!/^image\//.test(file.type)) return toast("Pick a picture for your profile.", true);
+  let pic;
+  try { pic = await openPicture(file); }
+  catch (e) { return toast("Couldn't change your picture: " + (e?.message || e), true); }
+  closeCrop();
+  Object.assign(CROP, { img: pic.img, url: pic.url, w: pic.img.naturalWidth, h: pic.img.naturalHeight, zoom: 1, saving: false });
+  CROP.cx = CROP.w / 2;
+  CROP.cy = CROP.h / 2;
+  CROP.pts.clear();
+  CROP.pinch = null;
+  $("crop-img").src = pic.url;
+  $("crop-save").disabled = false;
+  $("crop-save").textContent = "Save";
+  $("crop-dialog").showModal();
+  cropDraw();
+  requestAnimationFrame(cropDraw);
+}
+
+function closeCrop() {
+  if (CROP.url) URL.revokeObjectURL(CROP.url);
+  CROP.img = null;
+  CROP.url = "";
+  CROP.pts.clear();
+  CROP.pinch = null;
+  $("crop-stage").classList.remove("grabbing");
+  $("crop-img").removeAttribute("src");
+}
+
+async function saveCrop() {
+  if (!CROP.img || CROP.saving) return;
+  cropClamp();
+  const side = Math.min(CROP.w, CROP.h) / CROP.zoom;
+  const sx = Math.min(CROP.w - side, Math.max(0, CROP.cx - side / 2));
+  const sy = Math.min(CROP.h - side, Math.max(0, CROP.cy - side / 2));
+  CROP.saving = true;
+  const btn = $("crop-save");
+  btn.disabled = true;
+  btn.textContent = "Saving...";
+  try {
+    const blob = await encodeSquare(CROP.img, sx, sy, side);
+    await uploadAvatar(blob);
+    $("crop-dialog").close();
+  } catch (e) {
+    toast("Couldn't change your picture: " + (e?.message || e), true);
+    btn.disabled = false;
+    btn.textContent = "Save";
+  }
+  CROP.saving = false;
+}
+
+{
+  const stage = $("crop-stage");
+  stage.addEventListener("pointerdown", (e) => {
+    if (!CROP.img) return;
+    e.preventDefault();
+    try { stage.setPointerCapture(e.pointerId); } catch {}
+    CROP.pts.set(e.pointerId, cropLocal(e));
+    CROP.pinch = CROP.pts.size === 2 ? cropPinchState() : null;
+    stage.classList.add("grabbing");
+  });
+  stage.addEventListener("pointermove", (e) => {
+    const prev = CROP.pts.get(e.pointerId);
+    if (!prev || !CROP.img) return;
+    const now = cropLocal(e);
+    CROP.pts.set(e.pointerId, now);
+    if (CROP.pts.size === 1) {
+      const k = cropScale();
+      CROP.cx -= (now.x - prev.x) / k;
+      CROP.cy -= (now.y - prev.y) / k;
+      cropDraw();
+    } else if (CROP.pts.size === 2 && CROP.pinch) {
+      const p = cropPinchState(), k = cropScale();
+      // move with the fingers, then zoom around where they are
+      CROP.cx -= (p.mx - CROP.pinch.mx) / k;
+      CROP.cy -= (p.my - CROP.pinch.my) / k;
+      cropZoomAt(CROP.zoom * (p.dist / CROP.pinch.dist), p.mx, p.my);
+      CROP.pinch = p;
+    }
+  });
+  const lift = (e) => {
+    if (!CROP.pts.delete(e.pointerId)) return;
+    CROP.pinch = CROP.pts.size === 2 ? cropPinchState() : null;
+    if (!CROP.pts.size) stage.classList.remove("grabbing");
+  };
+  stage.addEventListener("pointerup", lift);
+  stage.addEventListener("pointercancel", lift);
+  stage.addEventListener("wheel", (e) => {
+    if (!CROP.img) return;
+    e.preventDefault();
+    const p = cropLocal(e);
+    cropZoomAt(CROP.zoom * Math.exp(-e.deltaY * 0.0015), p.x, p.y);
+  }, { passive: false });
+  stage.addEventListener("keydown", (e) => {
+    if (!CROP.img) return;
+    const step = 20 / cropScale(), d = cropBox();
+    const moves = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+    if (moves[e.key]) { CROP.cx += moves[e.key][0]; CROP.cy += moves[e.key][1]; cropDraw(); }
+    else if (e.key === "+" || e.key === "=") cropZoomAt(CROP.zoom * 1.15, d / 2, d / 2);
+    else if (e.key === "-") cropZoomAt(CROP.zoom / 1.15, d / 2, d / 2);
+    else return;
+    e.preventDefault();
+  });
+  $("crop-zoom").addEventListener("input", (e) => { const d = cropBox(); cropZoomAt(Number(e.target.value), d / 2, d / 2); });
+  $("crop-save").onclick = saveCrop;
+  $("crop-dialog").addEventListener("close", closeCrop);
+  $("crop-dialog").addEventListener("cancel", (e) => { if (CROP.saving) e.preventDefault(); });
+  window.addEventListener("resize", () => { if (CROP.img) cropDraw(); });
 }
 
 async function setMyAvatar(path) {
@@ -167,25 +325,22 @@ async function setMyAvatar(path) {
   refreshAvatars();
 }
 
-async function uploadAvatar(file) {
-  if (!file) return;
-  if (!/^image\//.test(file.type)) return toast("Pick a picture for your profile.", true);
+// blob is the already cropped and shrunk picture.
+async function uploadAvatar(blob) {
   const btn = $("avatar-pick-btn");
   btn.disabled = true;
   btn.textContent = "Uploading...";
   try {
-    const blob = await squarePicture(file);
     const { data, error } = await sb.functions.invoke("files", { body: { action: "avatar-upload", type: blob.type, size: blob.size } });
     if (error) throw new Error(await fnError(error));
     if (!data?.url) throw new Error(data?.error || "No upload link came back.");
     await putFile(data.url, blob, blob.type, () => {});
     await setMyAvatar(data.path);
     toast("Profile picture updated.");
-  } catch (e) {
-    toast("Couldn't change your picture: " + (e?.message || e), true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Upload picture";
   }
-  btn.disabled = false;
-  btn.textContent = "Upload picture";
 }
 
 function renderAvatarField() {
@@ -196,7 +351,7 @@ function renderAvatarField() {
 }
 
 $("avatar-pick-btn").onclick = () => $("avatar-pick").click();
-$("avatar-pick").onchange = (e) => { const f = e.target.files[0]; e.target.value = ""; uploadAvatar(f); };
+$("avatar-pick").onchange = (e) => { const f = e.target.files[0]; e.target.value = ""; startCrop(f); };
 $("avatar-remove").onclick = async () => {
   try { await setMyAvatar(""); toast("Profile picture removed."); }
   catch (e) { toast("Couldn't remove it: " + (e?.message || e), true); }
