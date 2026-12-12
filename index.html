@@ -87,13 +87,19 @@
     <!-- Chat view -->
     <section class="chat" id="chat-view">
       <div class="messages" id="messages" aria-live="polite"></div>
+      <div class="drop-zone" id="drop-zone" hidden><span>Drop files to send them</span></div>
       <div class="typing" id="typing"></div>
       <div class="composer-wrap">
         <div class="replying" id="replying" hidden>
           <span id="replying-text"></span>
           <button class="link" id="replying-cancel" type="button">Cancel</button>
         </div>
+        <div class="pending-files" id="pending-files" hidden></div>
         <form class="composer" id="composer">
+          <button class="attach" id="attach" type="button" aria-label="Add files" title="Add files">
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>
+          </button>
+          <input type="file" id="file-pick" multiple hidden>
           <textarea id="input" rows="1" maxlength="4000" placeholder="Message" aria-label="Message"></textarea>
           <button class="send" id="send" type="submit" aria-label="Send" disabled>
             <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 4l7 7-1.4 1.4L13 7.8V20h-2V7.8l-4.6 4.6L5 11z"/></svg>
@@ -158,10 +164,12 @@
 <div class="emoji-pop" id="emoji-pop" hidden></div>
 <div class="toasts" id="toasts"></div>
 <div id="voice-audio" hidden></div>
+<div class="lightbox" id="lightbox" hidden><img id="lightbox-img" alt=""></div>
 
 <script src="vendor/supabase.js"></script>
 <script src="config.js"></script>
 <script src="app.js"></script>
 <script src="voice.js"></script>
+<script src="files.js"></script>
 </body>
 </html>

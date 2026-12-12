@@ -407,3 +407,64 @@ input[type=color] { width: 48px; height: 30px; border: 1px solid var(--line); bo
 .auth-or::before, .auth-or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 .discord-btn { display: flex; align-items: center; justify-content: center; gap: 10px; }
 .discord-btn:hover { background: #5865f2; border-color: #5865f2; color: #fff; }
+
+/* file sharing */
+.composer { padding-left: 8px; }
+.attach {
+  width: 36px; height: 36px; border-radius: 50%; border: 0; background: none; color: var(--muted);
+  display: grid; place-items: center; flex: none;
+}
+.attach:hover { background: var(--hover); color: var(--ink); }
+.attach:disabled { opacity: .4; cursor: default; }
+.pending-files { display: flex; gap: 8px; overflow-x: auto; padding: 0 6px 8px; }
+.pf {
+  display: flex; align-items: center; gap: 10px; flex: none; max-width: 320px;
+  background: var(--bg-alt); border: 1px solid var(--line); border-radius: var(--r); padding: 8px 10px;
+}
+.pf-thumb { width: 44px; height: 44px; border-radius: 8px; object-fit: cover; flex: none; background: var(--hover); }
+.pf-icon, .att-icon {
+  display: grid; place-items: center; font-size: 11px; font-weight: 700; color: var(--accent-soft); letter-spacing: .02em;
+}
+.pf-info { display: grid; gap: 2px; min-width: 0; flex: 1; }
+.pf-name, .att-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pf-meta, .att-meta { color: var(--muted); font-size: 12px; }
+.pf-bar { height: 4px; border-radius: 2px; background: var(--hover); overflow: hidden; margin-top: 3px; }
+.pf-bar span { display: block; height: 100%; background: var(--accent); transition: width .2s; }
+.pf-remove { background: none; border: 0; color: var(--muted); font-size: 12px; padding: 4px 6px; border-radius: 8px; }
+.pf-remove:hover { color: var(--danger); background: var(--hover); }
+
+.att { margin-top: 4px; display: grid; gap: 4px; justify-items: start; max-width: 100%; }
+.att-media {
+  display: block; max-width: min(420px, 100%); max-height: 360px; height: auto; border-radius: var(--r);
+  background: var(--bg-alt); border: 1px solid var(--line); object-fit: contain;
+}
+img.att-media { cursor: zoom-in; }
+.att-card {
+  display: flex; align-items: center; gap: 12px; width: min(420px, 100%);
+  background: var(--bg-alt); border: 1px solid var(--line); border-radius: var(--r); padding: 10px 12px;
+}
+.att-card audio { width: 100%; }
+.att-card:not(.att-file) { flex-direction: column; align-items: stretch; gap: 6px; }
+.att-icon { width: 40px; height: 48px; border-radius: 8px; background: var(--hover); flex: none; }
+.att-info { display: grid; gap: 2px; min-width: 0; flex: 1; }
+.att-get { border: 0; border-radius: 10px; padding: 6px 12px; background: var(--accent); color: var(--bg); font-weight: 600; flex: none; }
+.att-note { display: flex; flex-wrap: wrap; gap: 4px 10px; color: var(--faint); font-size: 12px; }
+.att-note .link { font-size: 12px; }
+.att-gone { display: flex; gap: 8px; align-items: baseline; border: 1px dashed var(--line); border-radius: var(--r); padding: 8px 12px; }
+.att-gone .att-name { color: var(--muted); font-weight: 500; text-decoration: line-through; }
+
+.chat { position: relative; }
+.drop-zone {
+  position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; pointer-events: none;
+  background: rgba(11, 13, 17, .82); border: 2px dashed var(--accent); border-radius: var(--r); margin: 8px;
+}
+.drop-zone span { font-weight: 700; font-size: 18px; color: var(--accent-soft); }
+.lightbox {
+  position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 24px;
+  background: rgba(0, 0, 0, .88); cursor: zoom-out;
+}
+.lightbox img { max-width: 100%; max-height: 100%; border-radius: 8px; }
+@media (max-width: 760px) {
+  .att-media { max-height: 280px; }
+  .pf { max-width: 260px; }
+}

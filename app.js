@@ -456,7 +456,7 @@ function renderSidebar() {
     b.append(avatar(d.name, colorOf(d.id), "sm", !!on));
     const t = el("div", "dm-text");
     t.append(el("span", "dm-name", d.name));
-    const sub = on?.status || (d.c.last ? (d.c.last.author_id === S.me.id ? "You: " : "") + d.c.last.content : "");
+    const sub = on?.status || (d.c.last ? (d.c.last.author_id === S.me.id ? "You: " : "") + (d.c.last.content || (d.c.last.attachment ? "Sent a file" : "")) : "");
     if (sub) t.append(el("span", "dm-sub", sub));
     b.append(t);
     if (d.c.unread) { const bd = el("span", "badge", d.c.unread > 99 ? "99+" : String(d.c.unread)); b.append(bd); }
@@ -504,7 +504,7 @@ function renderOnline() {
 // ------------------------------------------------------------------ views
 async function openView(view) {
   if (S.editing) S.editing = null;
-  if (S.view !== view) clearReply();
+  if (S.view !== view) { clearReply(); if (typeof clearPending === "function") clearPending(); }
   S.view = view;
   $("app").classList.remove("drawer");
   const isFriends = view === "friends", isVoice = view.startsWith("voice:");
@@ -619,11 +619,14 @@ function messageNode(m, first, mention) {
     n.append(box);
     setTimeout(() => { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); });
   } else {
-    const body = el("div", "msg-body");
-    body.innerHTML = richText(m.content);
-    if (m.edited) body.append(el("span", "edited", "(edited)"));
-    n.append(body);
+    if (m.content || m.edited || !m.attachment) {
+      const body = el("div", "msg-body");
+      body.innerHTML = richText(m.content);
+      if (m.edited) body.append(el("span", "edited", "(edited)"));
+      n.append(body);
+    }
   }
+  if (m.attachment && typeof attachmentNode === "function") n.append(attachmentNode(m));
 
   const reacts = S.reactions.get(m.id) || [];
   if (reacts.length) {
@@ -692,7 +695,7 @@ const input = $("input");
 function autoGrow() {
   input.style.height = "auto";
   input.style.height = Math.min(input.scrollHeight, 200) + "px";
-  $("send").disabled = !input.value.trim();
+  $("send").disabled = !input.value.trim() && !(typeof pendingFiles === "function" && pendingFiles().length);
 }
 input.addEventListener("input", () => {
   autoGrow();
@@ -719,13 +722,15 @@ function sendTyping(active) {
 $("composer").onsubmit = async (e) => {
   e.preventDefault();
   const content = input.value.trim();
-  if (!content || !isChat(S.view) || S.me.banned) return;
+  const files = typeof pendingFiles === "function" && !F.busy ? pendingFiles() : [];
+  if ((!content && !files.length) || !isChat(S.view) || S.me.banned) return;
   const channel = S.view;
   const reply_to = S.replyTo?.id ?? null;
   input.value = "";
   autoGrow();
   clearReply();
   sendTyping(false);
+  if (files.length) return sendWithFiles(channel, content, reply_to);
   const { data, error } = await sb.from("messages").insert({ channel, content, reply_to }).select().single();
   if (error) {
     toast("Couldn't send: " + errText(error), true);
@@ -750,7 +755,7 @@ $("replying-cancel").onclick = clearReply;
 async function saveEdit(m, text) {
   const content = text.trim();
   S.editing = null;
-  if (!content) return deleteMessage(m);
+  if (!content && !m.attachment) return deleteMessage(m);
   if (content === m.content) { renderMessages(); return; }
   const { data, error } = await sb.from("messages").update({ content }).eq("id", m.id).select().single();
   if (error) toast("Couldn't edit: " + errText(error), true);
@@ -761,6 +766,7 @@ async function saveEdit(m, text) {
 
 async function deleteMessage(m) {
   if (!confirm("Delete this message?")) return;
+  if (m.attachment && typeof deleteAttachment === "function") await deleteAttachment(m);
   const { error } = await sb.from("messages").delete().eq("id", m.id);
   if (error) return toast("Couldn't delete: " + errText(error), true);
   onMessageChange({ eventType: "DELETE", old: { id: m.id } });
