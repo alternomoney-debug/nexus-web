@@ -36,6 +36,10 @@ const AVATAR = /^avatars\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.(webp|png|jpg|gif)$/;
 const AVATAR_TYPES: Record<string, string> = { "image/webp": "webp", "image/png": "png", "image/jpeg": "jpg" };
 const AVATAR_MAX = 1024 * 1024;
 const GIF_MAX = 3 * 1024 * 1024; // moving profile pictures, Nexus+ only
+// Custom emoji live under emoji/ and are kept until someone with the emoji power removes them.
+const EMOJI = /^emoji\/[0-9a-f-]{36}\.(png|webp|gif)$/;
+const EMOJI_TYPES: Record<string, string> = { "image/png": "png", "image/webp": "webp", "image/gif": "gif" };
+const EMOJI_MAX = 256 * 1024;
 
 async function presign(method: string, path: string, seconds: number, query: Record<string, string> = {}, signHeaders: Record<string, string> = {}, datetime?: string) {
   const url = new URL(objectUrl(path));
@@ -124,6 +128,39 @@ async function filesByPath(sb: any, paths: string[]): Promise<{ files: FileRow[]
 async function hasPlus(sb: any, id: string): Promise<boolean> {
   const { data, error } = await sb.from("profiles").select("plus").eq("id", id).maybeSingle();
   return !error && !!data?.plus;
+}
+
+// GIF search through KLIPY. The key stays in this function's secrets (KLIPY_KEY).
+const KLIPY = /^https:\/\/([a-z0-9-]+\.)*klipy\.com\/[^\s"'<>]+$/;
+let trending: { at: number; page: number; value: unknown } | null = null;
+function pickFile(file: any, sizes: string[]) {
+  for (const s of sizes) {
+    for (const kind of ["gif", "webp"]) {
+      const f = file?.[s]?.[kind];
+      if (f && typeof f.url === "string" && KLIPY.test(f.url)) return { url: f.url, w: Number(f.width) || 0, h: Number(f.height) || 0 };
+    }
+  }
+  return null;
+}
+async function searchGifs(q: string, page: number) {
+  const key = env("KLIPY_KEY");
+  const kind = q ? "search" : "trending";
+  const params = new URLSearchParams({ page: String(page), per_page: "24", locale: "en" });
+  if (q) params.set("q", q);
+  const r = await fetch(`https://api.klipy.com/api/v1/${encodeURIComponent(key)}/gifs/${kind}?${params}`, { headers: { Accept: "application/json" } });
+  if (r.status === 401 || r.status === 403) return { error: "The GIF key was turned down. Check KLIPY_KEY.", status: 502 };
+  if (r.status === 429) return { error: "Too many GIF searches right now. Try again in a bit.", status: 429 };
+  if (!r.ok) return { error: `GIF search isn't answering (${r.status}).`, status: 502 };
+  const j = await r.json().catch(() => null);
+  const list: any[] = Array.isArray(j?.data?.data) ? j.data.data : [];
+  const gifs = [];
+  for (const g of list) {
+    const full = pickFile(g?.file, ["md", "hd", "sm"]);
+    const small = pickFile(g?.file, ["sm", "xs", "md"]);
+    if (!full || !small) continue;
+    gifs.push({ id: String(g.id ?? ""), title: String(g.title ?? "").slice(0, 120), url: full.url, preview: small.url, w: full.w, h: full.h });
+  }
+  return { gifs, more: !!j?.data?.has_next };
 }
 
 Deno.serve(async (req) => {
@@ -221,7 +258,7 @@ Deno.serve(async (req) => {
     }
 
     if (body.action === "avatar-urls") {
-      const paths: string[] = [...new Set<string>((Array.isArray(body.paths) ? body.paths : []).filter((p: unknown) => typeof p === "string" && AVATAR.test(p)))].slice(0, 200);
+      const paths: string[] = [...new Set<string>((Array.isArray(body.paths) ? body.paths : []).filter((p: unknown) => typeof p === "string" && (AVATAR.test(p) || EMOJI.test(p))))].slice(0, 200);
       // Signed as of the start of today (UTC), so a picture keeps the same link all day
       // and the browser can reuse its copy instead of downloading it again.
       const day = new Date().toISOString().slice(0, 10);
@@ -254,6 +291,46 @@ Deno.serve(async (req) => {
       const r = await b2("DELETE", objectUrl(path));
       if (!r.ok && r.status !== 404) return fail(`Backblaze couldn't delete it (${r.status}).`, 502);
       return reply({ ok: true });
+    }
+
+    if (body.action === "emoji-upload") {
+      const size = Number(body.size);
+      const ext = EMOJI_TYPES[String(body.type ?? "")];
+      if (!ext) return fail("Emoji have to be PNG, WebP or GIF.");
+      if (!Number.isInteger(size) || size < 1) return fail("That picture is empty.");
+      if (size > EMOJI_MAX) return fail("Emoji can be up to 256 KB.");
+      const { data: ok } = await sb.rpc("has_perm", { p: "emoji" });
+      if (!ok) return fail("You don't have permission to do that.", 403);
+      await ensureCors();
+      const path = `emoji/${crypto.randomUUID()}.${ext}`;
+      const url = await presign("PUT", path, 900, {}, { "content-type": String(body.type), "content-length": String(size) });
+      return reply({ path, url, note: corsNote || undefined });
+    }
+
+    // After an emoji is removed (or failed to save), its picture goes too.
+    if (body.action === "emoji-delete") {
+      const path = String(body.path ?? "");
+      if (!EMOJI.test(path)) return fail("Unknown picture.");
+      const { data: ok } = await sb.rpc("has_perm", { p: "emoji" });
+      if (!ok) return fail("You don't have permission to do that.", 403);
+      const { data: used } = await sb.from("emojis").select("name").eq("path", path).maybeSingle();
+      if (used) return fail("That picture is still an emoji.");
+      const r = await b2("DELETE", objectUrl(path));
+      if (!r.ok && r.status !== 404) return fail(`Backblaze couldn't delete it (${r.status}).`, 502);
+      return reply({ ok: true });
+    }
+
+    if (body.action === "gifs") {
+      if (!env("KLIPY_KEY")) return fail("GIF search isn't turned on yet.", 503);
+      const { data: banned } = await sb.rpc("is_banned");
+      if (banned) return fail("You can't search GIFs right now.", 403);
+      const q = String(body.q ?? "").trim().slice(0, 80);
+      const page = Math.min(20, Math.max(1, Math.floor(Number(body.page) || 1)));
+      if (!q && trending && trending.page === page && Date.now() - trending.at < 10 * 60 * 1000) return reply(trending.value);
+      const out: any = await searchGifs(q, page);
+      if (out.error) return fail(out.error, out.status);
+      if (!q) trending = { at: Date.now(), page, value: out };
+      return reply(out);
     }
 
     return fail("Unknown action.");

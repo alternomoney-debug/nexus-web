@@ -518,7 +518,7 @@ function renderHead() {
   if (S.view === GLOBAL) { title.textContent = "# global"; sub.textContent = "Everyone on Nexus"; }
   else if (S.view.startsWith("ch-")) { title.textContent = "# " + (textChannel(S.view)?.name || "channel"); sub.textContent = textChannel(S.view)?.topic || ""; }
   else if (S.view === "friends") { title.textContent = "Friends"; sub.textContent = ""; }
-  else if (S.view.startsWith("voice:")) { const r = S.view.slice(6); title.textContent = r; sub.textContent = voiceSub(r); }
+  else if (S.view.startsWith("voice:")) { const r = S.view.slice(6); title.textContent = typeof roomLabel === "function" ? roomLabel(r) : r; sub.textContent = voiceSub(r); }
   else {
     const f = friendByChannel(S.view);
     title.textContent = f ? f.name : "Direct message";

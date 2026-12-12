@@ -102,6 +102,14 @@ function micConstraints() {
 const rid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2));
 const roomKey = (r) => r.toLowerCase().replace(/[^a-z0-9]+/g, "-");
 const voiceView = (r) => "voice:" + r;
+// A call in a DM uses the DM's key ("dm:a:b") as its room.
+const isCallRoom = (r) => typeof r === "string" && r.startsWith("dm:");
+const callFriend = (r) => (isCallRoom(r) && typeof friendByChannel === "function" ? friendByChannel(r) : null);
+function roomLabel(r) {
+  if (!isCallRoom(r)) return r;
+  const f = callFriend(r);
+  return f ? "Call with " + f.name : "Call";
+}
 const ICONS = {
   speakerOff: '<path fill="currentColor" d="M4 9v6h4l5 4V5L8 9zm12.6 3 2.7-2.7-1.4-1.4-2.7 2.7-2.7-2.7-1.4 1.4 2.7 2.7-2.7 2.7 1.4 1.4 2.7-2.7 2.7 2.7 1.4-1.4z"/>',
   speaker: '<path fill="currentColor" d="M4 9v6h4l5 4V5L8 9zm12.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/>',
@@ -123,6 +131,8 @@ function icon(name, size = 18) {
 
 // What the main "nexus" presence carries, so people outside the room see who's in it.
 function voiceMeta() {
+  // Who someone is calling in a DM isn't shown to everyone else.
+  if (isCallRoom(V.room)) return { voice: "", muted: false, deaf: false, live: false };
   return { voice: V.room || "", muted: V.muted, deaf: V.deaf, live: !!V.screen };
 }
 function roomPayload() {
@@ -161,21 +171,39 @@ async function joinVoice(room) {
     V.sid = rid();
     V.members = new Map();
     V.peerSid = new Map();
-    const ch = sb.channel("voice-" + roomKey(room), { config: { presence: { key: S.me.id }, broadcast: { self: false } } });
-    ch.on("presence", { event: "sync" }, () => { if (V.ch === ch) syncRoom(); })
-      .on("broadcast", { event: "signal" }, ({ payload }) => { if (V.ch === ch) onSignal(payload); });
-    V.ch = ch;
-    ch.subscribe(async (status) => {
-      if (V.ch !== ch) return;
-      V.subscribed = status === "SUBSCRIBED";
-      if (V.subscribed) await ch.track(roomPayload());
-      renderVoice();
-    });
+    // In a DM call, only the friend in that DM gets connected.
+    V.only = isCallRoom(room) ? (callFriend(room)?.id || "-") : null;
+    openRoomChannel(room, isCallRoom(room));
     retrack();
     if (S.view !== voiceView(room)) openView(voiceView(room)); else renderVoice();
   } finally {
     V.joining = false;
   }
+}
+
+// DM calls use a private channel that only the two friends can open (calls-emoji.sql).
+// If the private one is turned down, it falls back to a normal one.
+function openRoomChannel(room, priv) {
+  const config = { presence: { key: S.me.id }, broadcast: { self: false } };
+  const ch = priv
+    ? sb.channel("call:" + room, { config: { ...config, private: true } })
+    : sb.channel((isCallRoom(room) ? "voice-call-" : "voice-") + roomKey(room), { config });
+  ch.on("presence", { event: "sync" }, () => { if (V.ch === ch) syncRoom(); })
+    .on("broadcast", { event: "signal" }, ({ payload }) => { if (V.ch === ch) onSignal(payload); });
+  V.ch = ch;
+  ch.subscribe(async (status) => {
+    if (V.ch !== ch) return;
+    if (priv && !V.subscribed && (status === "CHANNEL_ERROR" || status === "TIMED_OUT")) {
+      V.ch = null;
+      sb.removeChannel(ch);
+      if (V.room === room) openRoomChannel(room, false);
+      return;
+    }
+    V.subscribed = status === "SUBSCRIBED";
+    if (V.subscribed) await ch.track(roomPayload());
+    renderVoice();
+  });
+  return ch;
 }
 
 async function leaveVoice() {
@@ -184,7 +212,7 @@ async function leaveVoice() {
   for (const id of [...V.watching]) stopWatching(id, true);
   for (const k of [...V.pcs.keys()]) closePc(k);
   const ch = V.ch;
-  V.ch = null; V.room = null; V.subscribed = false;
+  V.ch = null; V.room = null; V.subscribed = false; V.only = null;
   V.members = new Map(); V.peerSid = new Map(); V.early.clear(); V.spoke.clear(); V.tries.clear();
   if (V.mic) { for (const t of V.mic.getTracks()) t.stop(); V.mic = null; }
   unmeter("me");
@@ -197,7 +225,7 @@ async function leaveVoice() {
 function syncRoom() {
   const now = new Map();
   for (const metas of Object.values(V.ch.presenceState())) {
-    for (const p of metas) if (p.user_id) now.set(p.user_id, p);
+    for (const p of metas) if (p.user_id && (!V.only || p.user_id === S.me.id || p.user_id === V.only)) now.set(p.user_id, p);
   }
   V.members = now;
   // Anyone who left or rejoined gets their old connections closed.
@@ -344,6 +372,7 @@ async function onSignal(m) {
   if (!m || m.to !== S.me.id || !V.room) return;
   if (m.toSid && m.toSid !== V.sid) return;
   const peer = m.from;
+  if (V.only && peer !== V.only) return;
   if (blocked(modOf(peer))) return;
   // Messages are labelled from the sender's side; flip the screen ones.
   const kind = m.kind === "screen-out" ? "screen-in" : m.kind === "screen-in" ? "screen-out" : "audio";
@@ -580,6 +609,11 @@ const byName = (a, b) => (a.username || "").localeCompare(b.username || "");
 
 function voiceSub(room) {
   const n = roomMembers(room).length;
+  if (isCallRoom(room)) {
+    const f = callFriend(room);
+    if (V.room !== room) return "Voice call";
+    return n > 1 ? "In a call" : "Waiting for " + (f ? f.name : "your friend");
+  }
   return n ? `${n} in voice` : "Voice channel";
 }
 
@@ -641,7 +675,7 @@ function renderVoiceBar() {
   if (!V.room) return;
   $("vb-state").textContent = V.subscribed ? "Voice connected" : "Connecting";
   $("vb-state").classList.toggle("wait", !V.subscribed);
-  $("vb-room").textContent = V.room;
+  $("vb-room").textContent = roomLabel(V.room);
   const mute = $("vb-mute");
   mute.replaceChildren(icon(V.muted || !V.mic ? "micOff" : "mic"));
   mute.classList.toggle("on", V.muted || !V.mic);
@@ -690,9 +724,10 @@ function renderVoiceView() {
     leave.onclick = leaveVoice;
     ctl.append(leave);
   } else {
-    const join = el("button", "btn primary", V.room ? "Switch to " + room : "Join voice");
+    const join = el("button", "btn primary", isCallRoom(room) ? "Join call" : V.room ? "Switch to " + roomLabel(room) : "Join voice");
     join.prepend(icon("speaker", 16));
-    join.onclick = () => joinVoice(room);
+    // A DM call rings the friend again rather than joining quietly.
+    join.onclick = () => (isCallRoom(room) && typeof startCall === "function" ? startCall(room) : joinVoice(room));
     ctl.append(join);
   }
 
