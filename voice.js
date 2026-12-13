@@ -106,6 +106,8 @@ const voiceView = (r) => "voice:" + r;
 const isCallRoom = (r) => typeof r === "string" && r.startsWith("dm:");
 const callFriend = (r) => (isCallRoom(r) && typeof friendByChannel === "function" ? friendByChannel(r) : null);
 function roomLabel(r) {
+  // Voice channels made in a server are named after their channel.
+  if (typeof r === "string" && r.startsWith("ch-")) return S.textChannels.find((c) => c.id === r)?.name || "a voice channel";
   if (!isCallRoom(r)) return r;
   const f = callFriend(r);
   return f ? "Call with " + f.name : "Call";
@@ -638,16 +640,34 @@ function tags(p) {
   return f;
 }
 
+// The voice rooms of the server on screen. Nexus keeps the rooms from the site's settings.
+function voiceRoomsHere() {
+  const s = typeof currentServer === "function" ? currentServer() : "nexus";
+  if (!s) return [];
+  const made = S.textChannels.filter((c) => c.kind === "voice" && (c.server_id || "nexus") === s).map((c) => c.id);
+  return s === "nexus" ? [...VOICE_ROOMS, ...made] : made;
+}
+
 function renderVoiceSide() {
   const list = $("voice-list");
   if (!list) return;
   list.replaceChildren();
-  for (const room of VOICE_ROOMS) {
+  for (const room of voiceRoomsHere()) {
     const b = el("button", "nav-item voice-room" + (S.view === voiceView(room) ? " active" : "") + (V.room === room ? " joined" : ""));
     b.dataset.view = voiceView(room);
     const ico = el("span", "nav-ico");
     ico.append(icon("speaker", 16));
-    b.append(ico, el("span", "voice-room-name", room));
+    b.append(ico, el("span", "voice-room-name", roomLabel(room)));
+    const made = room.startsWith("ch-") && S.textChannels.find((c) => c.id === room);
+    if (made && typeof canHere === "function" && canHere("channels") && typeof openChannelDialog === "function") {
+      const edit = el("span", "chan-edit");
+      edit.setAttribute("role", "button");
+      edit.title = "Edit " + made.name;
+      edit.setAttribute("aria-label", edit.title);
+      edit.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M4 17.2V20h2.8l8.3-8.3-2.8-2.8zm14.7-8.1a1 1 0 0 0 0-1.4l-2.4-2.4a1 1 0 0 0-1.4 0l-1.6 1.6 2.8 2.8z"/></svg>';
+      edit.onclick = (e) => { e.stopPropagation(); openChannelDialog(made); };
+      b.append(edit);
+    }
     b.onclick = () => {
       openView(voiceView(room));
       if (!V.room) joinVoice(room);

@@ -54,29 +54,47 @@
 
 <!-- The app -->
 <div id="app" class="app" hidden>
-  <aside class="sidebar" id="sidebar">
-    <div class="side-head">
-      <span class="wordmark small">Nexus</span>
-      <span class="conn" id="conn" title="Connected"></span>
-    </div>
-    <nav class="side-nav">
-      <button class="nav-item" data-view="global"><span class="hash">#</span> global<span class="badge" id="badge-global" hidden></span></button>
-      <div class="chan-list" id="chan-list"></div>
-      <button class="nav-item" data-view="friends"><span class="nav-ico" aria-hidden="true">&#9787;</span> Friends<span class="badge" id="badge-friends" hidden></span></button>
+  <aside class="sidebar" id="sidebar" data-mode="server">
+    <nav class="rail" id="rail" aria-label="Servers">
+      <button class="rail-btn home" id="rail-home" type="button" title="Messages" aria-label="Messages">
+        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 4v-4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm3 6a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm5 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm5 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z"/></svg>
+        <span class="rail-badge" id="rail-home-badge" hidden></span>
+      </button>
+      <div class="rail-sep" aria-hidden="true"></div>
+      <div class="rail-servers" id="rail-servers"></div>
+      <button class="rail-btn add" id="rail-add" type="button" title="Make or join a server" aria-label="Make or join a server" hidden>
+        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>
+      </button>
     </nav>
-    <div class="side-label">Voice</div>
-    <div class="voice-list" id="voice-list"></div>
-    <div class="side-label">Direct messages</div>
-    <div class="dm-list" id="dm-list"></div>
-    <div class="voice-bar" id="voice-bar" hidden>
-      <div class="vb-text">
-        <span class="vb-state" id="vb-state">Voice connected</span>
-        <button class="vb-room" id="vb-room" type="button"></button>
+    <div class="side-col">
+      <div class="side-head">
+        <span class="side-title" id="side-title">Nexus</span>
+        <span class="conn" id="conn" title="Connected"></span>
+        <button class="icon-btn srv-only" id="server-menu" type="button" title="Server settings" aria-label="Server settings" hidden>
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M7 9l5 5 5-5z"/></svg>
+        </button>
       </div>
-      <button class="icon-btn" id="vb-mute" type="button" title="Mute" aria-label="Mute"></button>
-      <button class="icon-btn" id="vb-deaf" type="button" title="Deafen" aria-label="Deafen"></button>
-      <button class="icon-btn" id="vb-live" type="button" title="Go Live" aria-label="Go Live"></button>
-      <button class="icon-btn vb-leave" id="vb-leave" type="button" title="Leave voice" aria-label="Leave voice"></button>
+      <div class="side-scroll">
+        <nav class="side-nav">
+          <button class="nav-item srv-only" id="nav-global" data-view="global"><span class="hash">#</span> global<span class="badge" id="badge-global" hidden></span></button>
+          <div class="chan-list srv-only" id="chan-list"></div>
+          <button class="nav-item home-only" data-view="friends"><span class="nav-ico" aria-hidden="true">&#9787;</span> Friends<span class="badge" id="badge-friends" hidden></span></button>
+        </nav>
+        <div class="side-label srv-only" id="voice-label">Voice</div>
+        <div class="voice-list srv-only" id="voice-list"></div>
+        <div class="side-label home-only">Direct messages</div>
+        <div class="dm-list home-only" id="dm-list"></div>
+      </div>
+      <div class="voice-bar" id="voice-bar" hidden>
+        <div class="vb-text">
+          <span class="vb-state" id="vb-state">Voice connected</span>
+          <button class="vb-room" id="vb-room" type="button"></button>
+        </div>
+        <button class="icon-btn" id="vb-mute" type="button" title="Mute" aria-label="Mute"></button>
+        <button class="icon-btn" id="vb-deaf" type="button" title="Deafen" aria-label="Deafen"></button>
+        <button class="icon-btn" id="vb-live" type="button" title="Go Live" aria-label="Go Live"></button>
+        <button class="icon-btn vb-leave" id="vb-leave" type="button" title="Leave voice" aria-label="Leave voice"></button>
+      </div>
     </div>
     <div class="me" id="me">
       <div class="avatar-wrap" id="me-avatar"></div>
@@ -203,7 +221,7 @@
   </main>
 
   <aside class="members" id="members">
-    <div class="side-label">Online now <span id="online-count"></span></div>
+    <div class="side-label"><span id="members-title">Online now</span> <span id="online-count"></span></div>
     <div id="online-list"></div>
   </aside>
 </div>
@@ -384,6 +402,13 @@
 <dialog class="modal" id="channel-dialog">
   <form method="dialog" class="modal-body" id="chan-form">
     <h2 id="chan-title">New text channel</h2>
+    <div class="field" id="chan-kind-row" hidden>
+      <span>Kind</span>
+      <div class="row">
+        <label class="kind-pick"><input type="radio" name="chan-kind" value="text" checked> Text</label>
+        <label class="kind-pick"><input type="radio" name="chan-kind" value="voice"> Voice</label>
+      </div>
+    </div>
     <label>Name
       <div class="chan-input"><span class="hash">#</span><input id="chan-name" maxlength="24" placeholder="memes" spellcheck="false" autocapitalize="off" autocomplete="off"></div>
     </label>
@@ -407,6 +432,78 @@
       <span class="grow"></span>
       <button class="btn" value="cancel" type="submit" id="chan-cancel" formnovalidate>Cancel</button>
       <button class="btn primary" type="button" id="chan-save">Make channel</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Make or join a server -->
+<dialog class="modal" id="server-dialog">
+  <form method="dialog" class="modal-body" id="srv-form">
+    <h2>Make a server</h2>
+    <p class="modal-text">Your own place with text and voice channels. Bring friends in with a server code.</p>
+    <label>Name
+      <input id="srv-name" maxlength="40" placeholder="Movie night" autocomplete="off">
+    </label>
+    <div class="field">
+      <span>Color</span>
+      <div class="swatches" id="srv-swatches"></div>
+    </div>
+    <div class="modal-foot">
+      <span class="grow"></span>
+      <button class="btn primary" type="button" id="srv-make">Make server</button>
+    </div>
+    <div class="srv-or"><span>or join one</span></div>
+    <label>Server code
+      <div class="row"><input id="srv-code" maxlength="20" placeholder="ABCD2345" autocomplete="off" spellcheck="false" autocapitalize="characters"><button class="btn" type="button" id="srv-join">Join</button></div>
+    </label>
+    <p class="form-error" id="srv-error"></p>
+    <div class="modal-foot">
+      <span class="grow"></span>
+      <button class="btn" value="cancel" type="submit" formnovalidate>Close</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Server settings -->
+<dialog class="modal" id="server-settings">
+  <form method="dialog" class="modal-body" id="ss-form">
+    <h2 id="ss-title">Server settings</h2>
+    <div class="field" id="ss-edit">
+      <label>Name
+        <input id="ss-name" maxlength="40" autocomplete="off">
+      </label>
+      <span>Color</span>
+      <div class="swatches" id="ss-swatches"></div>
+      <div class="row"><button class="btn" type="button" id="ss-save">Save</button></div>
+    </div>
+    <div class="field" id="ss-codes">
+      <span>Server codes</span>
+      <div class="row wrap">
+        <select id="ss-uses" aria-label="How many people can use it">
+          <option value="1">1 person</option>
+          <option value="5" selected>5 people</option>
+          <option value="25">25 people</option>
+          <option value="">Anyone with it</option>
+        </select>
+        <select id="ss-time" aria-label="How long it works">
+          <option value="86400">for 1 day</option>
+          <option value="604800" selected>for 7 days</option>
+          <option value="0">forever</option>
+        </select>
+        <button class="btn" type="button" id="ss-make">Make code</button>
+      </div>
+      <div class="inv-list" id="ss-code-list"></div>
+    </div>
+    <div class="field">
+      <span id="ss-members-title">Members</span>
+      <div class="ss-members" id="ss-members"></div>
+    </div>
+    <p class="form-error" id="ss-error"></p>
+    <div class="modal-foot">
+      <button class="btn danger-text" type="button" id="ss-leave">Leave server</button>
+      <button class="btn danger-text" type="button" id="ss-delete">Delete server</button>
+      <span class="grow"></span>
+      <button class="btn" value="cancel" type="submit" formnovalidate>Close</button>
     </div>
   </form>
 </dialog>
@@ -525,5 +622,6 @@
 <script src="status.js"></script>
 <script src="notify.js"></script>
 <script src="pwa.js"></script>
+<script src="servers.js"></script>
 </body>
 </html>

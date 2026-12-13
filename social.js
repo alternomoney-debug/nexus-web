@@ -12,7 +12,7 @@ const SOC = {
   cardFor: null,      // user id shown on the profile card
 };
 const socialOn = () => !!S.me && "bio" in S.me;
-const canPinIn = (ch) => socialOn() && !blocked(S.me) && (ch.startsWith("dm:") || can("messages"));
+const canPinIn = (ch) => socialOn() && !blocked(S.me) && (ch.startsWith("dm:") || canHere("messages", typeof serverOfView === "function" ? serverOfView(ch) : undefined));
 
 // ------------------------------------------------------------------ unread counts that last
 async function loadUnread() {

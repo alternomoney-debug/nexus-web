@@ -50,6 +50,11 @@ const S = {
 
 // What the signed-in person may do: admins can do everything, roles add powers.
 function can(perm) { return !!S.me && (!!S.me.is_admin || !!S.myPerms?.has(perm)); }
+// The same, for the server a thing belongs to (the server on screen if none is given).
+function canHere(perm, server) {
+  const s = server === undefined ? (typeof currentServer === "function" ? currentServer() : "nexus") : server;
+  return typeof serverCan === "function" ? serverCan(s, perm) : can(perm);
+}
 function isStaff() { return !!S.me && (!!S.me.is_admin || !!S.myPerms?.size); }
 
 function chan(key) {
@@ -76,6 +81,17 @@ function avatar(name, color, size = "", dot = null, uid = null) {
 
 function fmtTime(iso) {
   return new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+// "now", "5m", "3h", "2d", then the date: how long ago a DM's last message was.
+function shortAgo(iso) {
+  const ms = Date.now() - Date.parse(iso);
+  if (!(ms >= 0)) return "";
+  const m = Math.floor(ms / 60000);
+  if (m < 1) return "now";
+  if (m < 60) return m + "m";
+  if (m < 1440) return Math.floor(m / 60) + "h";
+  if (m < 7 * 1440) return Math.floor(m / 1440) + "d";
+  return new Date(iso).toLocaleDateString([], { month: "short", day: "numeric" });
 }
 function fmtDay(iso) {
   const d = new Date(iso), now = new Date();
@@ -421,6 +437,7 @@ function connectRealtime() {
       .on("postgres_changes", { event: "UPDATE", schema: "public", table: "profiles" }, (p) => onProfileChange(p));
   }
   if (typeof rolesRealtime === "function") rolesRealtime(ch);
+  if (typeof serversRealtime === "function") serversRealtime(ch);
   ch
     .on("presence", { event: "sync" }, () => {
       S.online.clear();
@@ -562,9 +579,15 @@ function renderSidebar() {
     b.append(avatar(d.name, colorOf(d.id), "sm", !!on, d.id));
     const t = el("div", "dm-text");
     t.append(el("span", "dm-name", d.name));
-    const sub = on?.status || (d.c.last ? (d.c.last.author_id === S.me.id ? "You: " : "") + (plainText(d.c.last.content) || (typeof filesLabel === "function" ? filesLabel(d.c.last) : "")) : "");
+    const last = d.c.last ? (d.c.last.author_id === S.me.id ? "You: " : "") + (plainText(d.c.last.content) || (typeof filesLabel === "function" ? filesLabel(d.c.last) : "")) : "";
+    const sub = last || on?.status || "";
     if (sub) t.append(el("span", "dm-sub", sub));
     b.append(t);
+    if (d.c.last) {
+      const when = el("span", "dm-time", shortAgo(d.c.last.created_at));
+      when.title = fmtStamp(d.c.last.created_at);
+      b.append(when);
+    }
     if (d.c.unread) { const bd = el("span", "badge", d.c.unread > 99 ? "99+" : String(d.c.unread)); b.append(bd); }
     b.onclick = () => openView(d.key);
     list.append(b);
@@ -603,7 +626,7 @@ function renderOnline() {
     n.style.color = p.color;
     if (typeof styleName === "function") styleName(n, p.user_id, true);
     t.append(n);
-    const s = p.sharing ? "Sharing their screen" : p.voice ? "In voice: " + p.voice : p.status;
+    const s = p.sharing ? "Sharing their screen" : p.voice ? "In voice: " + (typeof roomLabel === "function" ? roomLabel(p.voice) : p.voice) : p.status;
     if (s) t.append(el("div", "m-sub", s));
     row.append(t);
     list.append(row);
@@ -773,7 +796,7 @@ function messageNode(m, first, mention) {
     add("React", (e) => openEmoji(e.currentTarget, m.id, n));
     add("Reply", () => startReply(m));
     if (mine) add("Edit", () => { S.editing = m.id; renderMessages(); });
-    if (mine || can("messages")) add("Delete", () => deleteMessage(m), "del");
+    if (mine || canHere("messages", typeof serverOfView === "function" ? serverOfView(m.channel) : undefined)) add("Delete", () => deleteMessage(m), "del");
     n.append(tools);
   }
   // On touch screens, tap a message to show its buttons.

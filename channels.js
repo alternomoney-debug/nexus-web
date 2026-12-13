@@ -24,29 +24,39 @@ function onChannelChange({ eventType, new: row, old }) {
     const gone = S.textChannels.find((c) => c.id === old.id);
     S.textChannels = S.textChannels.filter((c) => c.id !== old.id);
     S.channels.delete(old.id);
-    if (S.view === old.id) {
-      openView(GLOBAL);
-      toast(`#${gone?.name || old.name || "That channel"} was deleted.`);
+    if (typeof V !== "undefined" && V.room === old.id && typeof leaveVoice === "function") leaveVoice();
+    if (S.view === old.id || S.view === "voice:" + old.id) {
+      const srv = gone?.server_id || "nexus";
+      if (srv !== "nexus" && typeof openServer === "function") openServer(srv); else openView(GLOBAL);
+      toast(`${gone?.kind === "voice" ? "" : "#"}${gone?.name || old.name || "That channel"} was deleted.`);
     }
   } else if (row && row.id !== GLOBAL) {
     const i = S.textChannels.findIndex((c) => c.id === row.id);
     if (i >= 0) S.textChannels[i] = row; else S.textChannels.push(row);
     sortChannels();
-    if (S.view === row.id) {
+    if (S.view === row.id || S.view === "voice:" + row.id) {
       renderHead();
       if (!$("input").disabled) $("input").placeholder = "Message #" + row.name;
     }
   }
   renderSidebar();
+  if (typeof renderVoiceSide === "function") renderVoiceSide();
 }
 
 // Channel names: lowercase, spaces become dashes, only letters, numbers, - and _.
 const channelSlug = (s) => s.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9_-]/g, "").slice(0, 24);
 
+// The server on screen and its channels of one kind, in sidebar order.
+const hereServer = () => (typeof currentServer === "function" ? currentServer() : "nexus") || "nexus";
+const serversOn = () => typeof SV !== "undefined" && SV.ready;
+function serverChannels(kind = "text", server = hereServer()) {
+  return S.textChannels.filter((c) => (c.server_id || "nexus") === server && (c.kind || "text") === kind);
+}
+
 // Channels with no category come first, then each category in the order its first channel sits.
 function channelGroups() {
   const groups = new Map([["", []]]);
-  for (const c of S.textChannels) {
+  for (const c of serverChannels("text")) {
     const k = categoriesReady ? c.category || "" : "";
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(c);
@@ -79,7 +89,7 @@ function renderChannelList() {
       list.append(channelButton(c));
     }
   }
-  if (can("channels") && channelsReady) {
+  if (canHere("channels") && channelsReady) {
     const add = el("button", "nav-item chan-add");
     add.append(el("span", "hash", "+"), el("span", "chan-name", "Add channel"));
     add.onclick = () => openChannelDialog(null);
@@ -95,7 +105,7 @@ function channelButton(c) {
     b.append(el("span", "hash", "#"), el("span", "chan-name", c.name));
     if (unread) b.append(el("span", "badge", unread > 99 ? "99+" : String(unread)));
     b.onclick = () => openView(c.id);
-    if (can("channels")) {
+    if (canHere("channels")) {
       const edit = el("span", "chan-edit");
       edit.setAttribute("role", "button");
       edit.title = "Edit #" + c.name;
@@ -111,21 +121,33 @@ function channelButton(c) {
 // ------------------------------------------------------------------ admin dialog
 let editingChannel = null;
 
+function chanKind() { return document.querySelector('input[name="chan-kind"]:checked')?.value || "text"; }
+function syncKind() {
+  const voice = (editingChannel ? editingChannel.kind : chanKind()) === "voice";
+  $("chan-title").textContent = editingChannel ? "Edit " + (voice ? "" : "#") + editingChannel.name : voice ? "New voice channel" : "New text channel";
+  $("chan-topic").closest("label").hidden = voice;
+  $("chan-cat-row").hidden = voice || !categoriesReady;
+  document.querySelector("#chan-form .chan-input .hash").textContent = voice ? "\u{1F50A}" : "#";
+}
+for (const r of document.querySelectorAll('input[name="chan-kind"]')) r.onchange = syncKind;
+
 function openChannelDialog(c) {
   editingChannel = c;
-  $("chan-title").textContent = c ? "Edit #" + c.name : "New text channel";
   $("chan-name").value = c ? c.name : "";
   $("chan-topic").value = c ? c.topic : "";
-  $("chan-cat-row").hidden = !categoriesReady;
+  $("chan-kind-row").hidden = !!c || !serversOn();
+  if (!c) document.querySelector('input[name="chan-kind"][value="text"]').checked = true;
+  syncKind();
   $("chan-cat").value = c ? c.category || "" : "";
-  $("chan-cats").replaceChildren(...[...new Set(S.textChannels.map((x) => x.category).filter(Boolean))].map((x) => new Option(x)));
+  $("chan-cats").replaceChildren(...[...new Set(serverChannels("text").map((x) => x.category).filter(Boolean))].map((x) => new Option(x)));
   $("chan-save").textContent = c ? "Save" : "Make channel";
   $("chan-order").hidden = !c;
   $("chan-delete").hidden = !c;
   if (c) {
-    const i = S.textChannels.findIndex((x) => x.id === c.id);
+    const same = serverChannels(c.kind || "text", c.server_id || "nexus");
+    const i = same.findIndex((x) => x.id === c.id);
     $("chan-up").disabled = i <= 0;
-    $("chan-down").disabled = i < 0 || i >= S.textChannels.length - 1;
+    $("chan-down").disabled = i < 0 || i >= same.length - 1;
   }
   $("chan-error").textContent = "";
   $("channel-dialog").showModal();
@@ -143,11 +165,15 @@ async function saveChannel() {
   if (!name) { $("chan-error").textContent = "Give the channel a name."; return; }
   $("chan-save").disabled = true;
   const c = editingChannel;
+  const kind = c ? c.kind || "text" : chanKind();
   let { data, error } = c
     ? await sb.rpc("update_channel", { id: c.id, name, topic })
-    : await sb.rpc("create_channel", { name, topic });
-  const category = $("chan-cat").value.trim().replace(/\s+/g, " ");
-  if (!error && categoriesReady && category !== (data.category || "")) {
+    : serversOn()
+      ? await sb.rpc("create_channel", { name, topic, server: hereServer(), kind })
+      : await sb.rpc("create_channel", { name, topic });
+  if (Array.isArray(data)) data = data[0];
+  const category = kind === "voice" ? "" : $("chan-cat").value.trim().replace(/\s+/g, " ");
+  if (!error && categoriesReady && kind !== "voice" && category !== (data.category || "")) {
     const r = await sb.rpc("set_channel_category", { id: data.id, category });
     if (r.error) {
       onChannelChange({ eventType: c ? "UPDATE" : "INSERT", new: data });
@@ -160,13 +186,14 @@ async function saveChannel() {
   // Show it right away; the live update will say the same thing.
   onChannelChange({ eventType: c ? "UPDATE" : "INSERT", new: data });
   $("channel-dialog").close();
-  if (!c) openView(data.id);
-  toast(c ? `Saved #${data.name}.` : `Made #${data.name}.`);
+  const label = (kind === "voice" ? "" : "#") + data.name;
+  if (!c && kind !== "voice") openView(data.id);
+  toast(c ? `Saved ${label}.` : `Made ${label}.`);
 }
 
 async function moveChannel(step) {
   const c = editingChannel;
-  const list = S.textChannels.slice();
+  const list = serverChannels(c.kind || "text", c.server_id || "nexus");
   const i = list.findIndex((x) => x.id === c.id);
   const j = i + step;
   if (i < 0 || j < 0 || j >= list.length) return;
@@ -177,18 +204,20 @@ async function moveChannel(step) {
   ids.forEach((id, k) => { const x = S.textChannels.find((y) => y.id === id); if (x) x.position = k + 1; });
   sortChannels();
   renderSidebar();
+  if (typeof renderVoiceSide === "function") renderVoiceSide();
   $("chan-up").disabled = j <= 0;
   $("chan-down").disabled = j >= list.length - 1;
 }
 
 async function deleteChannel() {
   const c = editingChannel;
-  if (!c || !confirm(`Delete #${c.name}? Every message in it goes too, and this can't be undone.`)) return;
+  const voice = c?.kind === "voice";
+  if (!c || !confirm(voice ? `Delete the ${c.name} voice channel?` : `Delete #${c.name}? Every message in it goes too, and this can't be undone.`)) return;
   const { error } = await sb.rpc("delete_channel", { id: c.id });
   if (error) { $("chan-error").textContent = errText(error); return; }
   $("channel-dialog").close();
   onChannelChange({ eventType: "DELETE", old: { id: c.id, name: c.name } });
-  toast(`Deleted #${c.name}.`);
+  toast(`Deleted ${voice ? "" : "#"}${c.name}.`);
 }
 
 $("chan-save").onclick = saveChannel;
