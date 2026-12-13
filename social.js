@@ -104,7 +104,7 @@ function hitNode(m, find, showChat) {
   who.style.color = colorOf(m.author_id);
   head.append(who, el("span", "hit-meta", (showChat ? chatName(m.channel) + " · " : "") + fmtStamp(m.created_at)));
   const body = el("div", "hit-body");
-  const text = m.content || (typeof filesLabel === "function" ? filesLabel(m) : "");
+  const text = plainText(m.content) || (typeof filesLabel === "function" ? filesLabel(m) : "");
   let h = escapeHtml(text);
   if (find) {
     const re = new RegExp(escapeHtml(find).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");

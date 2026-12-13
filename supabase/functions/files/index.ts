@@ -163,6 +163,109 @@ async function searchGifs(q: string, page: number) {
   return { gifs, more: !!j?.data?.has_next };
 }
 
+
+// ---------------------------------------------------------------- link previews
+// Reads a page's title, description and picture (Open Graph tags) for the card under a link.
+const previewCache = new Map<string, { at: number; data: unknown }>();
+const PRIVATE_V4 = [/^0\./, /^10\./, /^127\./, /^169\.254\./, /^172\.(1[6-9]|2\d|3[01])\./, /^192\.168\./, /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./, /^(22[4-9]|2[3-5]\d)\./];
+function privateIp(ip: string) {
+  if (ip.includes(":")) {
+    const v = ip.toLowerCase();
+    if (v.startsWith("::ffff:")) return privateIp(v.slice(7));
+    return v === "::" || v === "::1" || /^f[cd]/.test(v) || /^fe[89ab]/.test(v);
+  }
+  return PRIVATE_V4.some((re) => re.test(ip));
+}
+async function safeUrl(raw: string): Promise<URL | null> {
+  let u: URL;
+  try { u = new URL(raw); } catch { return null; }
+  if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+  if (u.username || u.password || (u.port && u.port !== "80" && u.port !== "443")) return null;
+  const host = u.hostname.toLowerCase();
+  // No bare addresses and no names that only mean something on a local network.
+  if (!host.includes(".") || /^[\d.]+$/.test(host) || host.startsWith("[") || /\.(local|localhost|internal|lan|home|arpa)$/.test(host)) return null;
+  try {
+    const ips = [...await Deno.resolveDns(host, "A").catch(() => []), ...await Deno.resolveDns(host, "AAAA").catch(() => [])];
+    if (ips.some(privateIp)) return null;
+  } catch { /* lookups aren't available here; the checks above still apply */ }
+  return u;
+}
+function decodeEntities(s: string) {
+  return s.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos|#39|nbsp);/gi, (all, e) => {
+    const k = e.toLowerCase();
+    if (k[0] === "#") {
+      const n = k[1] === "x" ? parseInt(k.slice(2), 16) : parseInt(k.slice(1), 10);
+      return n > 0 && n < 0x110000 ? String.fromCodePoint(n) : "";
+    }
+    return ({ amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " } as Record<string, string>)[k] ?? all;
+  });
+}
+function metaTags(html: string) {
+  const out: Record<string, string> = {};
+  for (const tag of html.match(/<meta\b[^>]*>/gi) ?? []) {
+    const attr = (n: string) => tag.match(new RegExp(`\\b${n}\\s*=\\s*("([^"]*)"|'([^']*)'|([^\\s>]+))`, "i"));
+    const key = attr("property") ?? attr("name");
+    const val = attr("content");
+    if (!key || !val) continue;
+    const k = (key[2] ?? key[3] ?? key[4] ?? "").toLowerCase();
+    if (k && !(k in out)) out[k] = decodeEntities(val[2] ?? val[3] ?? val[4] ?? "").trim();
+  }
+  const t = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  if (t) out["<title>"] = decodeEntities(t[1]).replace(/\s+/g, " ").trim();
+  return out;
+}
+async function linkPreview(raw: string) {
+  const hit = previewCache.get(raw);
+  if (hit && Date.now() - hit.at < 6 * 3600_000) return hit.data;
+  let u = await safeUrl(raw);
+  if (!u) return null;
+  let res: Response | null = null;
+  for (let hop = 0; hop < 4; hop++) {
+    res = await fetch(u, {
+      redirect: "manual",
+      signal: AbortSignal.timeout(6000),
+      headers: { "user-agent": "NexusChat-LinkPreview/1.0 (+https://nexus.raddwastaken.art)", accept: "text/html,application/xhtml+xml" },
+    });
+    if (res.status < 300 || res.status >= 400) break;
+    const next = res.headers.get("location");
+    await res.body?.cancel();
+    if (!next) return null;
+    u = await safeUrl(new URL(next, u).href);
+    if (!u) return null;
+    res = null;
+  }
+  if (!res || !res.ok || !/text\/html|application\/xhtml/i.test(res.headers.get("content-type") ?? "")) { await res?.body?.cancel(); return null; }
+  // Only the top of the page is needed.
+  const reader = res.body!.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  while (size < 400_000) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value); size += value.length;
+    if (new TextDecoder().decode(value).includes("</head>")) break;
+  }
+  await reader.cancel().catch(() => {});
+  const buf = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) { buf.set(c, at); at += c.length; }
+  const m = metaTags(new TextDecoder().decode(buf).slice(0, 400_000));
+  const pick = (...keys: string[]) => keys.map((k) => m[k]).find((v) => v) ?? "";
+  const title = pick("og:title", "twitter:title", "<title>").slice(0, 200);
+  const description = pick("og:description", "twitter:description", "description").slice(0, 350);
+  let image = pick("og:image:secure_url", "og:image", "og:image:url", "twitter:image", "twitter:image:src");
+  try { image = image ? new URL(image, u).href : ""; } catch { image = ""; }
+  if (!image.startsWith("https://")) image = "";
+  const color = /^#[0-9a-f]{6}$/i.test(m["theme-color"] ?? "") ? m["theme-color"] : "";
+  const data = title || description || image ? {
+    url: raw, site: pick("og:site_name").slice(0, 80) || u.hostname.replace(/^www\./, ""),
+    title, description, image, big: /summary_large_image|player/.test(m["twitter:card"] ?? "") || /video/.test(m["og:type"] ?? ""), color,
+  } : null;
+  if (previewCache.size > 500) previewCache.clear();
+  previewCache.set(raw, { at: Date.now(), data });
+  return data;
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers });
   if (req.method !== "POST") return fail("Use POST.", 405);
@@ -318,6 +421,12 @@ Deno.serve(async (req) => {
       const r = await b2("DELETE", objectUrl(path));
       if (!r.ok && r.status !== 404) return fail(`Backblaze couldn't delete it (${r.status}).`, 502);
       return reply({ ok: true });
+    }
+
+    if (body.action === "preview") {
+      const urls = (Array.isArray(body.urls) ? body.urls : []).map(String).filter((x: string) => x.length <= 2000).slice(0, 5);
+      const previews = await Promise.all(urls.map((x: string) => linkPreview(x).catch(() => null)));
+      return reply({ previews });
     }
 
     if (body.action === "gifs") {

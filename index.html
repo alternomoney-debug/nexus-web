@@ -348,6 +348,10 @@
         </div>
         <div class="emoji-list" id="emoji-list"></div>
       </div>
+      <div class="audit-admin" id="audit-admin" hidden>
+        <span>Audit log</span>
+        <div class="row"><button class="btn" type="button" id="audit-open">See what mods did</button></div>
+      </div>
       <div class="invites" id="invite-admin" hidden>
         <span>Invite codes</span>
         <div class="row wrap">
@@ -429,6 +433,20 @@
   </form>
 </dialog>
 
+<!-- What mods and admins did -->
+<dialog class="modal" id="audit-dialog">
+  <div class="modal-body audit-body">
+    <h2>Audit log</h2>
+    <p class="vs-note">What mods and admins did in the last 90 days.</p>
+    <div class="audit-list" id="audit-list"></div>
+    <div class="modal-foot">
+      <button class="btn" type="button" id="audit-more" hidden>Show older</button>
+      <span class="grow"></span>
+      <button class="btn" type="button" id="audit-close">Close</button>
+    </div>
+  </div>
+</dialog>
+
 <!-- Crop a new profile picture -->
 <dialog class="modal" id="crop-dialog">
   <form method="dialog" class="modal-body">
@@ -502,6 +520,8 @@
 <script src="calls.js"></script>
 <script src="polls.js"></script>
 <script src="threads.js"></script>
+<script src="links.js"></script>
+<script src="audit.js"></script>
 <script src="status.js"></script>
 <script src="notify.js"></script>
 <script src="pwa.js"></script>

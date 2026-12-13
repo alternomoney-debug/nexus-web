@@ -92,16 +92,77 @@ function fmtStamp(iso) {
 function escapeHtml(s) {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
-// Escape, then turn web links into real links and highlight @mentions.
+// Message text: escape it, then turn links into real links and apply the formatting people type,
+// like Discord: **bold**, *italics* or _italics_, __underline__, ~~strike~~, ||spoiler||,
+// `code`, ```code blocks``` and "> " quotes. A backslash before a mark shows the mark itself.
+const URL_RE = /https?:\/\/[^\s<\u0000]+/g;
 function richText(s) {
-  let h = escapeHtml(s);
-  h = h.replace(/https?:\/\/[^\s<]+/g, (url) => {
-    let trail = "";
-    while (/[.,!?)\]:;]$/.test(url)) { trail = url.slice(-1) + trail; url = url.slice(0, -1); }
-    return `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>${trail}`;
+  const keep = [];
+  const hold = (html) => "\u0000" + (keep.push(html) - 1) + "\u0000";
+  let t = String(s ?? "").replace(/\u0000/g, "");
+  // Code first, so nothing inside it is formatted.
+  t = t.replace(/```(?:([a-z0-9+#-]{1,20})\n)?([\s\S]*?)```/gi, (all, lang, code) => {
+    code = code.replace(/^\n+|\n+$/g, "");
+    if (!code) return all;
+    return hold(`<pre class="codeblock"><code>${escapeHtml(code)}</code></pre>`);
   });
+  t = t.replace(/`([^`\n]+)`/g, (all, code) => hold(`<code class="inline-code">${escapeHtml(code)}</code>`));
+  t = t.replace(/\\([*_~|`>\\])/g, (all, c) => hold(escapeHtml(c)));
+  let h = escapeHtml(t);
+  h = h.replace(URL_RE, (url) => {
+    let trail = "";
+    for (let t; (t = url.match(/(&gt;|&quot;|&#39;|[.,!?)\]:;*_~|])$/)); ) { trail = t[1] + trail; url = url.slice(0, -t[1].length); }
+    return hold(`<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`) + trail;
+  });
+  h = h.replace(/\|\|([\s\S]+?)\|\|/g, '<span class="spoiler" role="button" tabindex="0" aria-label="Spoiler, tap to show">$1</span>');
+  h = h.replace(/\*\*([\s\S]+?)\*\*/g, "<strong>$1</strong>");
+  h = h.replace(/__([\s\S]+?)__/g, "<u>$1</u>");
+  h = h.replace(/~~([\s\S]+?)~~/g, "<s>$1</s>");
+  h = h.replace(/\*(?![\s*])([^*\n]*?[^\s*])\*/g, "<em>$1</em>");
+  h = h.replace(/(^|[^\w])_(?![\s_])([^_\n]*?[^\s_])_(?!\w)/g, "$1<em>$2</em>");
+  // "> " at the start of a line quotes it. Lines in a row join into one quote.
+  if (h.includes("&gt; ")) {
+    const out = [];
+    let quote = null;
+    for (const line of h.split("\n")) {
+      const q = line.match(/^&gt; ?(.*)$/);
+      if (q && line.startsWith("&gt; ")) { (quote ||= []).push(q[1]); continue; }
+      if (quote) { out.push(`<blockquote>${quote.join("\n")}</blockquote>` + line); quote = null; } else out.push(line);
+    }
+    if (quote) out.push(`<blockquote>${quote.join("\n")}</blockquote>`);
+    h = out.join("\n");
+  }
+  // A code block sits on its own lines; drop the line breaks around it so it doesn't leave gaps.
+  h = h.replace(/\n?(\u0000\d+\u0000)\n?/g, (all, tok) => keep[+tok.slice(1, -1)].startsWith("<pre") ? tok : all);
+  for (let i = 0; i < 3 && h.includes("\u0000"); i++) h = h.replace(/\u0000(\d+)\u0000/g, (all, k) => keep[+k]);
   return h;
 }
+
+// Text for previews (the sidebar, replies, search, notifications): the marks come out
+// and spoilers stay hidden.
+function plainText(s) {
+  const esc = [];
+  let t = String(s ?? "").replace(/\\([*_~|`>\\])/g, (all, c) => "\u0001" + (esc.push(c) - 1) + "\u0001");
+  t = t.replace(/\|\|[\s\S]*?(\|\||$)/g, "[spoiler]");
+  t = t.replace(/```(?:[a-z0-9+#-]{1,20}\n)?([\s\S]*?)(```|$)/gi, "$1");
+  t = t.replace(/(\*\*|__|~~)([\s\S]+?)\1/g, "$2").replace(/`([^`\n]+)`/g, "$1");
+  t = t.replace(/\*(?![\s*])([^*\n]*?[^\s*])\*/g, "$1").replace(/(^|[^\w])_(?![\s_])([^_\n]*?[^\s_])_(?!\w)/g, "$1$2");
+  return t.replace(/^> /gm, "").replace(/\u0001(\d+)\u0001/g, (all, k) => esc[+k]);
+}
+
+// Tap a spoiler to show it. Links inside stay closed until it's shown.
+document.addEventListener("click", (e) => {
+  const sp = e.target.closest?.(".spoiler:not(.shown)");
+  if (!sp) return;
+  e.preventDefault();
+  e.stopPropagation();
+  sp.classList.add("shown");
+  sp.removeAttribute("role");
+  sp.removeAttribute("tabindex");
+}, true);
+document.addEventListener("keydown", (e) => {
+  if ((e.key === "Enter" || e.key === " ") && e.target.matches?.(".spoiler:not(.shown)")) { e.preventDefault(); e.target.click(); }
+});
 
 function errText(e) {
   const m = (e && (e.message || e.error_description || e.msg)) || String(e);
@@ -501,7 +562,7 @@ function renderSidebar() {
     b.append(avatar(d.name, colorOf(d.id), "sm", !!on, d.id));
     const t = el("div", "dm-text");
     t.append(el("span", "dm-name", d.name));
-    const sub = on?.status || (d.c.last ? (d.c.last.author_id === S.me.id ? "You: " : "") + (d.c.last.content || (typeof filesLabel === "function" ? filesLabel(d.c.last) : "")) : "");
+    const sub = on?.status || (d.c.last ? (d.c.last.author_id === S.me.id ? "You: " : "") + (plainText(d.c.last.content) || (typeof filesLabel === "function" ? filesLabel(d.c.last) : "")) : "");
     if (sub) t.append(el("span", "dm-sub", sub));
     b.append(t);
     if (d.c.unread) { const bd = el("span", "badge", d.c.unread > 99 ? "99+" : String(d.c.unread)); b.append(bd); }
@@ -646,7 +707,7 @@ function messageNode(m, first, mention) {
 
   if (m.reply_to) {
     const r = el("div", "msg-reply");
-    r.append(el("b", null, "@" + (m.reply_author || "someone")), el("span", null, m.reply_excerpt || "Original message was deleted"));
+    r.append(el("b", null, "@" + (m.reply_author || "someone")), el("span", null, m.reply_excerpt ? plainText(m.reply_excerpt) : "Original message was deleted"));
     r.onclick = () => jumpTo(m.reply_to);
     n.append(r);
   }
@@ -1076,3 +1137,25 @@ setInterval(async () => {
     if (isChat(S.view)) { renderLock(); renderMessages(); }
   }
 }, 60000);
+
+// Ctrl or Cmd + B, I or U wraps the selected text in the formatting marks.
+function wrapSelection(t, mark) {
+  const a = t.selectionStart, b = t.selectionEnd, v = t.value;
+  const inner = v.slice(a, b);
+  if (inner.startsWith(mark) && inner.endsWith(mark) && inner.length >= mark.length * 2) {
+    t.setRangeText(inner.slice(mark.length, inner.length - mark.length), a, b, "select");
+  } else {
+    t.setRangeText(mark + inner + mark, a, b, "end");
+    if (a === b) t.selectionStart = t.selectionEnd = a + mark.length;
+  }
+  t.dispatchEvent(new Event("input", { bubbles: true }));
+}
+document.addEventListener("keydown", (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+  const t = e.target;
+  if (!t || (t.id !== "input" && t.id !== "thread-input" && !t.closest?.(".edit-box"))) return;
+  const mark = { b: "**", i: "*", u: "__" }[e.key.toLowerCase()];
+  if (!mark) return;
+  e.preventDefault();
+  wrapSelection(t, mark);
+});

@@ -58,8 +58,8 @@ function emojiImg(name, url) {
     let inLink = 0;
     return h.split(/(<[^>]+>)/).map((part) => {
       if (part.startsWith("<")) {
-        if (/^<a\b/i.test(part)) inLink++;
-        else if (/^<\/a>/i.test(part)) inLink = Math.max(0, inLink - 1);
+        if (/^<(a|code|pre)\b/i.test(part)) inLink++;
+        else if (/^<\/(a|code|pre)>/i.test(part)) inLink = Math.max(0, inLink - 1);
         return part;
       }
       if (inLink) return part;

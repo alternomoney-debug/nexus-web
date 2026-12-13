@@ -12,8 +12,9 @@ function chatLabel(ch) {
 }
 
 function previewOf(row) {
-  const t = String(row.content || "").trim();
+  let t = String(row.content || "").trim();
   if (typeof GIF_URL !== "undefined" && GIF_URL.test(t)) return "Sent a GIF";
+  t = plainText(t).trim();
   if (t) return t.length > 140 ? t.slice(0, 139) + "…" : t;
   return (typeof filesLabel === "function" && filesLabel(row)) || "Sent a message";
 }
