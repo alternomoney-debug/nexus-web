@@ -4,10 +4,13 @@
 "use strict";
 
 let channelsReady = false; // the channels table exists (its database update has been run)
+let categoriesReady = false; // channels have a category (extras.sql has been run)
+const closedCats = new Set(JSON.parse(localStorage.getItem("nexus-cats-closed") || "[]"));
 
 async function loadChannels() {
   const { data, error } = await sb.from("channels").select("*").order("position").order("created_at");
   channelsReady = !error;
+  categoriesReady = data?.length ? "category" in data[0] : !error && !(await sb.from("channels").select("category").limit(1)).error;
   S.textChannels = (data || []).filter((c) => c.id !== GLOBAL);
   renderSidebar();
 }
@@ -40,11 +43,52 @@ function onChannelChange({ eventType, new: row, old }) {
 // Channel names: lowercase, spaces become dashes, only letters, numbers, - and _.
 const channelSlug = (s) => s.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9_-]/g, "").slice(0, 24);
 
+// Channels with no category come first, then each category in the order its first channel sits.
+function channelGroups() {
+  const groups = new Map([["", []]]);
+  for (const c of S.textChannels) {
+    const k = categoriesReady ? c.category || "" : "";
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(c);
+  }
+  return groups;
+}
+
 function renderChannelList() {
   const list = $("chan-list");
   if (!list) return;
   list.replaceChildren();
-  for (const c of S.textChannels) {
+  for (const [cat, chans] of channelGroups()) {
+    const closed = !!cat && closedCats.has(cat);
+    if (cat) {
+      const h = el("button", "cat-head" + (closed ? " closed" : ""));
+      h.type = "button";
+      h.setAttribute("aria-expanded", String(!closed));
+      h.innerHTML = '<svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill="currentColor" d="M7 9l5 5 5-5z"/></svg>';
+      h.append(el("span", null, cat));
+      h.onclick = () => {
+        if (closedCats.has(cat)) closedCats.delete(cat); else closedCats.add(cat);
+        localStorage.setItem("nexus-cats-closed", JSON.stringify([...closedCats]));
+        renderChannelList();
+      };
+      list.append(h);
+    }
+    for (const c of chans) {
+      // A closed category still shows the channel you're in and ones with new messages.
+      if (closed && S.view !== c.id && !chan(c.id).unread) continue;
+      list.append(channelButton(c));
+    }
+  }
+  if (can("channels") && channelsReady) {
+    const add = el("button", "nav-item chan-add");
+    add.append(el("span", "hash", "+"), el("span", "chan-name", "Add channel"));
+    add.onclick = () => openChannelDialog(null);
+    list.append(add);
+  }
+}
+
+function channelButton(c) {
+  {
     const unread = chan(c.id).unread;
     const b = el("button", "nav-item chan-item" + (S.view === c.id ? " active" : "") + (unread ? " unread" : ""));
     b.dataset.view = c.id;
@@ -60,13 +104,7 @@ function renderChannelList() {
       edit.onclick = (e) => { e.stopPropagation(); openChannelDialog(c); };
       b.append(edit);
     }
-    list.append(b);
-  }
-  if (can("channels") && channelsReady) {
-    const add = el("button", "nav-item chan-add");
-    add.append(el("span", "hash", "+"), el("span", "chan-name", "Add channel"));
-    add.onclick = () => openChannelDialog(null);
-    list.append(add);
+    return b;
   }
 }
 
@@ -78,6 +116,9 @@ function openChannelDialog(c) {
   $("chan-title").textContent = c ? "Edit #" + c.name : "New text channel";
   $("chan-name").value = c ? c.name : "";
   $("chan-topic").value = c ? c.topic : "";
+  $("chan-cat-row").hidden = !categoriesReady;
+  $("chan-cat").value = c ? c.category || "" : "";
+  $("chan-cats").replaceChildren(...[...new Set(S.textChannels.map((x) => x.category).filter(Boolean))].map((x) => new Option(x)));
   $("chan-save").textContent = c ? "Save" : "Make channel";
   $("chan-order").hidden = !c;
   $("chan-delete").hidden = !c;
@@ -102,9 +143,18 @@ async function saveChannel() {
   if (!name) { $("chan-error").textContent = "Give the channel a name."; return; }
   $("chan-save").disabled = true;
   const c = editingChannel;
-  const { data, error } = c
+  let { data, error } = c
     ? await sb.rpc("update_channel", { id: c.id, name, topic })
     : await sb.rpc("create_channel", { name, topic });
+  const category = $("chan-cat").value.trim().replace(/\s+/g, " ");
+  if (!error && categoriesReady && category !== (data.category || "")) {
+    const r = await sb.rpc("set_channel_category", { id: data.id, category });
+    if (r.error) {
+      onChannelChange({ eventType: c ? "UPDATE" : "INSERT", new: data });
+      editingChannel = data;
+      error = r.error;
+    } else data = r.data;
+  }
   $("chan-save").disabled = false;
   if (error) { $("chan-error").textContent = errText(error); return; }
   // Show it right away; the live update will say the same thing.

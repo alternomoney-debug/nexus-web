@@ -136,6 +136,12 @@
         </button>
       </div>
       <div class="panel-list" id="panel-list"></div>
+      <form class="thread-form" id="thread-form" hidden>
+        <textarea id="thread-input" rows="1" maxlength="4000" placeholder="Reply in the thread" aria-label="Reply in the thread"></textarea>
+        <button class="send" id="thread-send" type="submit" aria-label="Send" disabled>
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 4l7 7-1.4 1.4L13 7.8V20h-2V7.8l-4.6 4.6L5 11z"/></svg>
+        </button>
+      </form>
     </aside>
 
     <!-- Chat view -->
@@ -156,6 +162,9 @@
           <input type="file" id="file-pick" multiple hidden>
           <textarea id="input" rows="1" maxlength="4000" placeholder="Message" aria-label="Message"></textarea>
           <button class="attach gif-btn" id="gif-btn" type="button" aria-label="GIFs" title="GIFs">GIF</button>
+          <button class="attach" id="poll-btn" type="button" aria-label="Make a poll" title="Make a poll" hidden>
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M4 19h16v2H4zM5 10h3v7H5zm5.5-6h3v13h-3zM16 13h3v4h-3z"/></svg>
+          </button>
           <button class="attach" id="emoji-btn" type="button" aria-label="Emoji" title="Emoji">
             <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20zm0 2a8 8 0 1 0 0 16 8 8 0 0 0 0-16zm-4 9h8a4 4 0 0 1-8 0zm.5-4a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zm7 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3z"/></svg>
           </button>
@@ -377,6 +386,10 @@
     <label>Topic
       <input id="chan-topic" maxlength="120" placeholder="What it's for (optional)">
     </label>
+    <label id="chan-cat-row" hidden>Category
+      <input id="chan-cat" maxlength="24" list="chan-cats" placeholder="None" autocomplete="off">
+      <datalist id="chan-cats"></datalist>
+    </label>
     <div class="field" id="chan-order">
       <span>Order in the sidebar</span>
       <div class="row">
@@ -390,6 +403,28 @@
       <span class="grow"></span>
       <button class="btn" value="cancel" type="submit" id="chan-cancel" formnovalidate>Cancel</button>
       <button class="btn primary" type="button" id="chan-save">Make channel</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Make a poll -->
+<dialog class="modal" id="poll-dialog">
+  <form method="dialog" class="modal-body" id="poll-form">
+    <h2>Make a poll</h2>
+    <label>Question
+      <input id="poll-q" maxlength="200" placeholder="What should we play tonight?" autocomplete="off">
+    </label>
+    <div class="field">
+      <span>Answers</span>
+      <div class="poll-rows" id="poll-opts"></div>
+      <button class="btn poll-add" type="button" id="poll-add">Add an answer</button>
+    </div>
+    <label class="choice"><input type="checkbox" id="poll-multi"> Let people pick more than one</label>
+    <p class="form-error" id="poll-error"></p>
+    <div class="modal-foot">
+      <span class="grow"></span>
+      <button class="btn" value="cancel" type="submit" id="poll-cancel" formnovalidate>Cancel</button>
+      <button class="btn primary" type="button" id="poll-post">Post poll</button>
     </div>
   </form>
 </dialog>
@@ -465,6 +500,8 @@
 <script src="gifs.js"></script>
 <script src="emoji.js"></script>
 <script src="calls.js"></script>
+<script src="polls.js"></script>
+<script src="threads.js"></script>
 <script src="status.js"></script>
 <script src="notify.js"></script>
 <script src="pwa.js"></script>

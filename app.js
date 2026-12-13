@@ -320,6 +320,7 @@ async function loadReactions(ids) {
 async function loadHistory(key, older = false) {
   const c = chan(key);
   let q = sb.from("messages").select("*").eq("channel", key).order("id", { ascending: false }).limit(PAGE);
+  if (S.extras) q = q.is("thread_root", null); // thread replies show in their thread, not here
   if (older && c.messages.length) q = q.lt("id", c.messages[0].id);
   const { data, error } = await q;
   if (error) { toast("Couldn't load messages: " + errText(error), true); return; }
