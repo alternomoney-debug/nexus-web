@@ -239,7 +239,7 @@ function setRegistering(on) {
   $("auth-switch-text").textContent = on ? "Have an account?" : "New here?";
   $("auth-switch").textContent = on ? "Sign in" : "Make an account";
   $("auth-pass").autocomplete = on ? "new-password" : "current-password";
-  if ($("auth-invite-row")) $("auth-invite-row").hidden = !on;
+  if ($("auth-invite-row")) $("auth-invite-row").hidden = !on || CFG.invites === false;
   $("auth-error").textContent = "";
 }
 $("auth-switch").onclick = () => setRegistering(!registering);
