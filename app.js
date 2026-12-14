@@ -694,7 +694,8 @@ function renderMessages(toBottom = false) {
 
   const frag = document.createDocumentFragment();
   if (c.complete) {
-    const intro = el("div", "older-note", S.view.startsWith("dm:") ? "This is the start of your messages." : `This is the start of ${chatName(S.view)}.`);
+    const intro = typeof welcomeCard === "function" ? welcomeCard(S.view)
+      : el("div", "older-note", S.view.startsWith("dm:") ? "This is the start of your messages." : `This is the start of ${chatName(S.view)}.`);
     frag.append(intro);
   } else {
     const more = el("div", "older-note");
@@ -741,8 +742,9 @@ function messageNode(m, first, mention) {
     const head = el("div", "msg-head");
     const who = el("span", "msg-author", m.author_name);
     who.dataset.uid = m.author_id || "";
-    who.style.color = colorOf(m.author_id);
+    who.style.color = typeof nameColor === "function" ? nameColor(m.author_id, m.channel) : colorOf(m.author_id);
     if (typeof styleName === "function") styleName(who, m.author_id);
+    if (typeof nameBadge === "function") nameBadge(who, m.author_id, m.channel);
     head.append(who, el("span", "msg-time", fmtStamp(m.created_at)));
     n.append(head);
   } else {

@@ -251,6 +251,7 @@ function onServerChange({ eventType, new: row, old }) {
   SV.list[i] = row;
   renderSidebar();
   renderOnline();
+  if (SV.current === row.id && isChat(S.view)) renderMessages();
 }
 
 async function onMemberChange({ eventType, new: row, old }) {
@@ -269,7 +270,7 @@ async function onMemberChange({ eventType, new: row, old }) {
     m.set(r.user_id, row);
     if (!S.online.has(r.user_id) && !SV.people.has(r.user_id)) return loadMembers(r.server_id);
   }
-  if (SV.current === r.server_id) renderOnline();
+  if (SV.current === r.server_id) { renderOnline(); if (isChat(S.view)) renderMessages(); }
 }
 
 // I left, got kicked, or the server was deleted.
